@@ -268,7 +268,7 @@ pub fn resolve_or_prompt_config_path(explicit: Option<PathBuf>) -> Result<Option
 
 pub fn discover_default_config_path() -> Option<PathBuf> {
     let cwd_candidate = PathBuf::from("harness-hat.toml");
-    if cwd_candidate.exists() {
+    if cwd_candidate.is_file() {
         // Canonicalize immediately so downstream callers (logging, watches,
         // tmp-file siblings) always see an absolute path that does not depend
         // on later cwd changes.
@@ -280,7 +280,7 @@ pub fn discover_default_config_path() -> Option<PathBuf> {
         ));
     }
     let home_candidate = default_home_config_path().ok()?;
-    if home_candidate.exists() {
+    if home_candidate.is_file() {
         return Some(home_candidate.canonicalize().unwrap_or(home_candidate));
     }
     None

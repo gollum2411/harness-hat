@@ -32,6 +32,11 @@ pub enum Command {
         #[arg(value_name = "PATH")]
         path: Option<PathBuf>,
     },
+    /// Manage the canonical Harness Hat configuration file.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
     /// Operate on a running session, or launch one with `new --path DIRECTORY`.
     /// With no id, lists sessions. Any args after an id are passed verbatim to
     /// `docker exec`; use `ID open EDITOR` to launch an attached IDE. EDITOR
@@ -56,6 +61,7 @@ pub enum Command {
         #[arg(skip)]
         open: Option<OpenEditor>,
     },
+
     /// Inspect and operate on running sessions discovered from Docker.
     Session {
         #[command(subcommand)]
@@ -155,6 +161,24 @@ pub enum Command {
     /// main thread / event loop; not intended for direct end-user use.
     #[command(name = "__dialog", hide = true, subcommand)]
     Dialog(DialogCommand),
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum ConfigCommand {
+    Init {
+        #[arg(value_name = "PATH")]
+        path: Option<PathBuf>,
+    },
+    Path {
+        #[arg(long)]
+        json: bool,
+    },
+    Validate {
+        #[arg(value_name = "PATH")]
+        path: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -499,7 +523,10 @@ fn parse_editor(value: &OsString) -> Result<OpenEditor> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ApprovalCommand, Command, DaemonCommand, DialogCommand, SessionCommand, TemplateCommand, parse_from};
+    use super::{
+        ApprovalCommand, Command, ConfigCommand, DaemonCommand, DialogCommand, SessionCommand,
+        TemplateCommand, parse_from,
+    };
     use std::ffi::{OsStr, OsString};
     use clap::Parser;
     use std::path::PathBuf;
@@ -523,6 +550,66 @@ mod tests {
         assert!(
             matches!(cli.command, Some(Command::Init { path: Some(p) }) if p == PathBuf::from("custom.toml"))
         );
+    }
+    #[test]
+    fn config_init_defaults_to_no_path() {
+        let cli = parse_from(argv(&["hat", "config", "init"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Config {
+                command: ConfigCommand::Init { path: None }
+            })
+        ));
+    }
+
+    #[test]
+    fn config_init_accepts_explicit_path() {
+        let cli = parse_from(argv(&["hat", "config", "init", "custom.toml"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Config {
+                command: ConfigCommand::Init { path: Some(path) }
+            }) if path == PathBuf::from("custom.toml")
+        ));
+    }
+
+    #[test]
+    fn config_path_parses_json_flag() {
+        let cli = parse_from(argv(&["hat", "config", "path", "--json"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Config {
+                command: ConfigCommand::Path { json: true }
+            })
+        ));
+    }
+
+    #[test]
+    fn config_validate_defaults_to_discovery_and_accepts_json() {
+        let cli = parse_from(argv(&["hat", "config", "validate", "--json"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Config {
+                command: ConfigCommand::Validate { path: None, json: true }
+            })
+        ));
+    }
+
+    #[test]
+    fn config_validate_accepts_explicit_path() {
+        let cli = parse_from(argv(&[
+            "hat",
+            "config",
+            "validate",
+            "custom.toml",
+        ]))
+        .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Config {
+                command: ConfigCommand::Validate { path: Some(path), json: false }
+            }) if path == PathBuf::from("custom.toml")
+        ));
     }
 
     #[test]

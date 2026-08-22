@@ -77,16 +77,29 @@ const CONFIG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 #[instrument(skip(path))]
 pub fn load(path: &Path) -> Result<Config> {
+    load_internal(path, true)
+}
+
+/// Load and validate a configuration without writing an instance identifier or
+/// otherwise persisting any config changes.
+#[instrument(skip(path))]
+pub fn load_read_only(path: &Path) -> Result<Config> {
+    load_internal(path, false)
+}
+
+fn load_internal(path: &Path, persist_instance_id: bool) -> Result<Config> {
     let raw = read_config_to_string(path)?;
     let mut config: Config =
         toml::from_str(&raw).with_context(|| format!("parsing config: {}", path.display()))?;
     validate_config_version(config.version, path)?;
     expand_config_paths(&mut config)?;
     validate_docker_dir(&config, path)?;
-    resolve_container_profiles(&mut config)?;
+    resolve_container_profiles(&mut config, persist_instance_id)?;
     canonicalize_workspace_paths(&mut config)?;
     validate(&config)?;
-    ensure_logging_instance_id(path, &raw, &mut config)?;
+    if persist_instance_id {
+        ensure_logging_instance_id(path, &raw, &mut config)?;
+    }
     Ok(config)
 }
 
@@ -232,14 +245,14 @@ fn expand_config_paths(config: &mut Config) -> Result<()> {
     Ok(())
 }
 
-fn resolve_container_profiles(config: &mut Config) -> Result<()> {
+fn resolve_container_profiles(config: &mut Config, persist_side_effects: bool) -> Result<()> {
     anyhow::ensure!(
         config.containers.is_empty(),
         "legacy [[containers]] is no longer supported; define launchable entries under [container_profiles.<name>] only"
     );
 
     let defaults = config.defaults.containers.clone();
-    let session_state_mounts = shared_session_state_mounts()?;
+    let session_state_mounts = shared_session_state_mounts(persist_side_effects)?;
     let mut profile_names = config
         .container_profiles
         .keys()
@@ -362,7 +375,7 @@ pub(crate) fn resolve_workspace_container_templates(
         return Ok(out);
     }
 
-    let session_state_mounts = shared_session_state_mounts()?;
+    let session_state_mounts = shared_session_state_mounts(true)?;
     for dockerfile in local_dockerfiles {
         let raw_name = local_template_name(workspace_path, &dockerfile);
         let name = dedupe_template_name(raw_name, &mut seen_names);
@@ -737,7 +750,7 @@ pub(crate) fn merge_mounts(
     out
 }
 
-fn shared_session_state_mounts() -> Result<Vec<ContainerMount>> {
+fn shared_session_state_mounts(create_state_dir: bool) -> Result<Vec<ContainerMount>> {
     let mut mounts = Vec::new();
     for (host, container) in [
         ("~/.claude.json", "/home/coder/.claude.json"),
@@ -767,7 +780,7 @@ fn shared_session_state_mounts() -> Result<Vec<ContainerMount>> {
     )? {
         mounts.push(mount);
     }
-    mounts.push(shared_container_keyring_mount()?);
+    mounts.push(shared_container_keyring_mount(create_state_dir)?);
     Ok(mounts)
 }
 
@@ -791,18 +804,20 @@ fn shared_session_mount(
     }))
 }
 
-fn shared_container_keyring_mount() -> Result<ContainerMount> {
+fn shared_container_keyring_mount(create_state_dir: bool) -> Result<ContainerMount> {
     let host = dirs::data_dir()
         .context("cannot determine user data directory")?
         .join("harness-hat/container-keyrings");
-    std::fs::create_dir_all(&host)
-        .with_context(|| format!("creating container keyring state dir {}", host.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o700)).with_context(
-            || format!("restricting container keyring state dir {}", host.display()),
-        )?;
+    if create_state_dir {
+        std::fs::create_dir_all(&host)
+            .with_context(|| format!("creating container keyring state dir {}", host.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o700)).with_context(
+                || format!("restricting container keyring state dir {}", host.display()),
+            )?;
+        }
     }
     Ok(ContainerMount {
         host,
@@ -1112,6 +1127,39 @@ pub fn expand_path(path: &Path) -> Result<PathBuf> {
         )
     } else {
         Ok(path.to_path_buf())
+    }
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::*;
+
+    #[test]
+    fn load_read_only_does_not_persist_instance_id_or_create_config_lock() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let docker_dir = temp.path().join("docker");
+        std::fs::create_dir(&docker_dir).expect("docker dir");
+        let config_path = temp.path().join("harness-hat.toml");
+        let rules_path = temp.path().join("harness-rules.toml");
+        std::fs::write(
+            &config_path,
+            format!(
+                "version = 1\ndocker_dir = {:?}\n[manager]\nglobal_rules_file = {:?}\n",
+                docker_dir, rules_path
+            ),
+        )
+        .expect("config");
+
+        let before_bytes = std::fs::read(&config_path).expect("config bytes");
+        let before_meta = std::fs::metadata(&config_path).expect("config metadata");
+        let config = load_read_only(&config_path).expect("read-only load");
+
+        assert!(config.logging.instance_id.is_none());
+        assert_eq!(std::fs::read(&config_path).expect("config bytes"), before_bytes);
+        let after_meta = std::fs::metadata(&config_path).expect("config metadata");
+        assert_eq!(after_meta.len(), before_meta.len());
+        assert_eq!(after_meta.permissions(), before_meta.permissions());
+        assert!(!config_path.with_extension("toml.lock").exists());
     }
 }
 

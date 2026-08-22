@@ -62,10 +62,33 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         Some(Command::Init { path }) => {
-            let path = path.unwrap_or_else(|| std::path::PathBuf::from("harness-hat.toml"));
-            harness_hat::init::write_sample_config(&path)?;
+            let path = harness_hat::config_cli::write_config(path, true)?;
             println!("config written to: {}", path.display());
             println!("Run `hat install` to create and start the default background service.");
+        }
+        Some(Command::Config { command }) => {
+            let json = matches!(
+                &command,
+                harness_hat::cli::ConfigCommand::Path { json: true }
+                    | harness_hat::cli::ConfigCommand::Validate { json: true, .. }
+            );
+            match harness_hat::config_cli::run(command) {
+                Ok(code) => {
+                    if code != 0 {
+                        std::process::exit(code);
+                    }
+                }
+                Err(error) => {
+                    harness_hat::command_output::print_error(
+                        &harness_hat::command_output::CommandError::new(
+                            "operation_failed",
+                            error.to_string(),
+                        ),
+                        json,
+                    );
+                    std::process::exit(1);
+                }
+            }
         }
         Some(Command::Shell {
             id,

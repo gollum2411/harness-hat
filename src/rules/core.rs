@@ -624,9 +624,14 @@ fn compose_hostdo_policies(lhs: NetworkPolicy, rhs: NetworkPolicy) -> NetworkPol
 
 // ── Loading / saving ─────────────────────────────────────────────────────────
 
-/// Load a `harness-rules.toml` file.  Returns a default (empty) rule set if the
-/// file does not exist, rather than an error.
+/// Load a `harness-rules.toml` file. Returns a default (empty) rule set if the
+/// file does not exist. Loading never writes or changes the source file.
 pub fn load(path: &Path) -> Result<ProjectRules> {
+    load_read_only(path)
+}
+
+/// Read and validate a rules file without persisting any normalization.
+pub fn load_read_only(path: &Path) -> Result<ProjectRules> {
     if !path.exists() {
         return Ok(ProjectRules::default());
     }

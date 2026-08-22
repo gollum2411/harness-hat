@@ -21,6 +21,7 @@ pub mod approvals;
 pub mod cli;
 pub mod session;
 pub mod config;
+pub mod config_cli;
 pub mod container;
 mod fs_util;
 pub mod init;

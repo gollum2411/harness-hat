@@ -166,6 +166,7 @@ pub fn run(
                 launch_cwd: matched.mount_cwd.then(|| pwd.clone()),
             },
             launch_only,
+            true,
         )?;
         status(
             launch_only,
@@ -230,6 +231,7 @@ pub fn run(
             launch_cwd: None,
         },
         launch_only,
+        true,
     )?;
     status(
         launch_only,
@@ -254,12 +256,13 @@ pub fn run(
 /// This operation deliberately does not inspect Docker for an existing session
 /// and never attaches. Callers choose their own post-launch behavior.
 pub fn start_registered_session(request: StartSessionRequest) -> Result<StartedSession> {
-    start_registered_session_with_prompt(request, true)
+    start_registered_session_with_prompt(request, true, false)
 }
 
 fn start_registered_session_with_prompt(
     request: StartSessionRequest,
     prompt_to_stderr: bool,
+    legacy_diagnostics: bool,
 ) -> Result<StartedSession> {
     let config_path = request
         .explicit_config
@@ -298,6 +301,7 @@ fn start_registered_session_with_prompt(
         request.template_override.as_deref(),
         request.persist_template,
         prompt_to_stderr,
+        legacy_diagnostics,
     )?;
     let token_path = config.logging.log_dir.join("token");
     let connection = ControlConnection::from_config(&config).map_err(|error| {
@@ -546,7 +550,14 @@ fn resolve_registered_template(
                 .map(|workspace| workspace.name.clone())
                 .collect(),
         })?;
-    resolve_template_for_workspace(&config, &workspace, template_override, persist_template, true)
+    resolve_template_for_workspace(
+        &config,
+        &workspace,
+        template_override,
+        persist_template,
+        true,
+        false,
+    )
 }
 
 fn resolve_template_for_workspace(
@@ -555,14 +566,17 @@ fn resolve_template_for_workspace(
     template_override: Option<&str>,
     persist_template: bool,
     prompt_to_stderr: bool,
+    legacy_diagnostics: bool,
 ) -> Result<String> {
     let rules_path = workspace_rules_path(&workspace.canonical_path);
     let rules = crate::rules::load(&rules_path)?;
+    let remembered = rules.template.as_deref();
     let selected = choose_template_from_config(
         config,
         &workspace.canonical_path,
         template_override.or(workspace.template.as_deref()).or(remembered),
         prompt_to_stderr,
+        legacy_diagnostics,
     )?;
     if persist_template
         && workspace.template.is_none()
@@ -572,11 +586,13 @@ fn resolve_template_for_workspace(
     }
     Ok(selected)
 }
+
 fn choose_template_from_config(
     config: &Config,
     workspace_path: &Path,
     effective_override: Option<&str>,
     prompt_to_stderr: bool,
+    legacy_diagnostics: bool,
 ) -> Result<String> {
     let templates = crate::config::resolve_workspace_container_templates(
         workspace_path,
@@ -593,6 +609,16 @@ fn choose_template_from_config(
         if templates.iter().any(|template| template.name == name) {
             return Ok(name.to_string());
         }
+        let available = templates
+            .iter()
+            .map(|template| template.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if legacy_diagnostics {
+            return Err(anyhow::anyhow!(
+                "no container template named '{name}' in this config (available: {available})"
+            ));
+        }
         return Err(StartSessionFailure::TemplateNotFound {
             name: name.to_string(),
             available: templates
@@ -603,6 +629,11 @@ fn choose_template_from_config(
         .into());
     }
     if templates.is_empty() {
+        if legacy_diagnostics {
+            return Err(anyhow::anyhow!(
+                "config has no [container_profiles.*] entries — add at least one before launching"
+            ));
+        }
         return Err(StartSessionFailure::OperationFailed {
             message: "config has no container templates configured".to_string(),
         }
@@ -1215,6 +1246,32 @@ mod tests {
 
 
     #[test]
+    fn legacy_unknown_template_error_keeps_original_diagnostic() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::default();
+        config.containers = vec![container_def_named("rust", vec![])];
+
+        let error = choose_template_from_config(&config, dir.path(), Some("missing"), true, true)
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "no container template named 'missing' in this config (available: rust)"
+        );
+    }
+
+    #[test]
+    fn legacy_empty_template_error_keeps_original_diagnostic() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::default();
+
+        let error = choose_template_from_config(&config, dir.path(), None, true, true)
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "config has no [container_profiles.*] entries — add at least one before launching"
+        );
+    }
+
     fn best_matching_returns_none_when_no_workspace_contains_pwd() {
         let mut config = Config::default();
         config.workspaces = vec![workspace("only", "/repos/proj")];

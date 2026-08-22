@@ -81,8 +81,13 @@ fn workspace_rules_path(workspace: &WorkspaceConfig) -> PathBuf {
     workspace.canonical_path.join("harness-rules.toml")
 }
 
-fn running_sessions_best_effort() -> Vec<SessionRecord> {
-    crate::session::running().unwrap_or_default()
+fn running_sessions() -> Result<Vec<SessionRecord>> {
+    crate::session::running().map_err(|error| {
+        workspace_error(
+            "operation_failed",
+            format!("discovering running sessions: {error}"),
+        )
+    })
 }
 
 fn view_from_sessions(
@@ -130,8 +135,12 @@ pub(crate) fn workspace_view_with_sessions(
     view_from_sessions(workspace, sessions)
 }
 
-fn view_for_workspace(config: &Config, workspace: &WorkspaceConfig) -> Result<WorkspaceView> {
-    workspace_view_with_sessions(config, workspace, &running_sessions_best_effort())
+fn view_for_workspace(
+    config: &Config,
+    workspace: &WorkspaceConfig,
+    sessions: &[SessionRecord],
+) -> Result<WorkspaceView> {
+    workspace_view_with_sessions(config, workspace, sessions)
 }
 
 fn find_workspace<'a>(config: &'a Config, name: &str) -> Result<&'a WorkspaceConfig> {
@@ -150,17 +159,18 @@ fn find_workspace<'a>(config: &'a Config, name: &str) -> Result<&'a WorkspaceCon
 /// Return canonical workspace views in config order.
 pub fn list(config_path: &Path) -> Result<Vec<WorkspaceView>> {
     let config = load_config(config_path)?;
+    let sessions = running_sessions()?;
     config
         .workspaces
         .iter()
-        .map(|workspace| view_for_workspace(&config, workspace))
+        .map(|workspace| view_for_workspace(&config, workspace, &sessions))
         .collect()
 }
 
-/// Return the view for an exact registered workspace name.
 pub fn inspect(config_path: &Path, name: &str) -> Result<WorkspaceView> {
     let config = load_config(config_path)?;
-    view_for_workspace(&config, find_workspace(&config, name)?)
+    let sessions = running_sessions()?;
+    view_for_workspace(&config, find_workspace(&config, name)?, &sessions)
 }
 
 fn resolve_template(config: &Config, workspace_path: &Path, requested: &str) -> Result<String> {
@@ -202,6 +212,27 @@ fn resolve_template(config: &Config, workspace_path: &Path, requested: &str) -> 
 fn reload_after_mutation(config: &Config) -> Result<()> {
     let _ = reload_active_daemon(config)?;
     Ok(())
+}
+
+fn read_rules_snapshot(path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(workspace_error(
+            "operation_failed",
+            format!("reading workspace rules {}: {error}", path.display()),
+        )),
+    }
+}
+
+fn restore_rules_snapshot(path: &Path, original: Option<&[u8]>) -> Result<()> {
+    match original {
+        Some(bytes) => crate::config::atomic_write_with_lock(path, bytes)
+            .with_context(|| format!("restoring workspace rules {}", path.display())),
+        None if path.exists() => std::fs::remove_file(path)
+            .with_context(|| format!("removing staged workspace rules {}", path.display())),
+        None => Ok(()),
+    }
 }
 
 /// Register a canonical directory and optionally remember its template.
@@ -256,25 +287,50 @@ pub fn add(
         .as_deref()
         .map(|template| resolve_template(&config, &canonical_path, template))
         .transpose()?;
-    crate::new_project::write_rules_if_missing(
-        &canonical_path,
-        crate::new_project::ProjectType::None,
-    )?;
+    let rules_path = canonical_path.join("harness-rules.toml");
+    let original_rules = read_rules_snapshot(&rules_path)?;
+    let stage_result = (|| -> Result<()> {
+        crate::new_project::write_rules_if_missing(
+            &canonical_path,
+            crate::new_project::ProjectType::None,
+        )?;
+        if let Some(template) = resolved_template.as_deref() {
+            crate::rules::set_workspace_template(&rules_path, template)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = stage_result {
+        if let Err(rollback) = restore_rules_snapshot(&rules_path, original_rules.as_deref()) {
+            return Err(workspace_error(
+                "operation_failed",
+                format!("staging workspace rules failed: {error}; rollback failed: {rollback}"),
+            ));
+        }
+        return Err(workspace_error(
+            "operation_failed",
+            format!("staging workspace rules failed: {error}"),
+        ));
+    }
     let sidebar_hotkey = crate::config::select_workspace_sidebar_hotkey(
         &config.workspaces,
         &workspace_name,
     );
-    crate::new_project::append_project_block(
+    if let Err(error) = crate::new_project::append_project_block(
         config_path,
         &workspace_name,
         &canonical_path,
         sidebar_hotkey,
-    )?;
-    if let Some(template) = resolved_template.as_deref() {
-        crate::rules::set_workspace_template(
-            &canonical_path.join("harness-rules.toml"),
-            template,
-        )?;
+    ) {
+        if let Err(rollback) = restore_rules_snapshot(&rules_path, original_rules.as_deref()) {
+            return Err(workspace_error(
+                "operation_failed",
+                format!("registering workspace failed: {error}; rules rollback failed: {rollback}"),
+            ));
+        }
+        return Err(workspace_error(
+            "operation_failed",
+            format!("registering workspace failed: {error}"),
+        ));
     }
     config.workspaces.push(WorkspaceConfig {
         name: workspace_name.clone(),
@@ -288,6 +344,7 @@ pub fn add(
     view_for_workspace(
         &updated,
         find_workspace(&updated, &workspace_name)?,
+        &[],
     )
 }
 /// Update only the remembered workspace-local template.
@@ -305,21 +362,15 @@ pub fn update(config_path: &Path, name: &str, template: &str) -> Result<Workspac
         &workspace_rules_path(&workspace),
         &selected,
     )?;
-    reload_after_mutation(&config)?;
     let updated = load_config(config_path)?;
-    view_for_workspace(&updated, find_workspace(&updated, name)?)
+    view_for_workspace(&updated, find_workspace(&updated, name)?, &[])
 }
 
 /// Remove a registration without touching the workspace directory or rules.
 pub fn remove(config_path: &Path, name: &str, stop_sessions: bool) -> Result<()> {
     let config = load_config(config_path)?;
     let _workspace = find_workspace(&config, name)?.clone();
-    let sessions = crate::session::running().map_err(|error| {
-        workspace_error(
-            "operation_failed",
-            format!("discovering running sessions: {error}"),
-        )
-    })?;
+    let sessions = running_sessions()?;
     let matching: Vec<_> = sessions
         .into_iter()
         .filter(|session| session.workspace == name)
@@ -565,6 +616,7 @@ mod tests {
             sidebar_hotkey: None,
             template: template.map(str::to_string),
             mount_cwd: false,
+        }
     }
 
     fn session(id: &str, workspace: &str) -> SessionRecord {
@@ -644,6 +696,69 @@ mod tests {
     }
 
     #[test]
+    fn add_keeps_registration_unchanged_when_rules_are_malformed_then_retries() {
+        let root = tempfile::tempdir().expect("temp root");
+        let workspace_root = root.path().join("api");
+        fs::create_dir_all(&workspace_root).expect("workspace");
+        let rules_path = workspace_root.join("harness-rules.toml");
+        fs::write(&rules_path, "[network\n").expect("malformed rules");
+        let config_path = write_config(root.path(), Vec::new());
+        let before = fs::read_to_string(&config_path).expect("read config");
+
+        let error = add(
+            &config_path,
+            workspace_root.clone(),
+            Some("api".to_string()),
+            Some("rust".to_string()),
+        )
+        .expect_err("malformed rules must reject add");
+        assert!(error.to_string().contains("operation_failed"));
+        assert_eq!(fs::read_to_string(&config_path).expect("read config"), before);
+
+        fs::write(&rules_path, "version = 1\n").expect("repair rules");
+        let added = add(
+            &config_path,
+            workspace_root,
+            Some("api".to_string()),
+            Some("rust".to_string()),
+        )
+        .expect("retry add");
+        assert_eq!(added.name, "api");
+        assert_eq!(crate::rules::load(&rules_path).unwrap().template.as_deref(), Some("rust"));
+    }
+
+    #[test]
+    fn add_keeps_registration_unchanged_when_rules_path_is_unwritable_then_retries() {
+        let root = tempfile::tempdir().expect("temp root");
+        let workspace_root = root.path().join("api");
+        fs::create_dir_all(&workspace_root).expect("workspace");
+        let rules_path = workspace_root.join("harness-rules.toml");
+        fs::create_dir(&rules_path).expect("rules directory");
+        let config_path = write_config(root.path(), Vec::new());
+        let before = fs::read_to_string(&config_path).expect("read config");
+
+        let error = add(
+            &config_path,
+            workspace_root.clone(),
+            Some("api".to_string()),
+            Some("rust".to_string()),
+        )
+        .expect_err("directory rules path must reject add");
+        assert!(error.to_string().contains("operation_failed"));
+        assert_eq!(fs::read_to_string(&config_path).expect("read config"), before);
+
+        fs::remove_dir(&rules_path).expect("remove rules directory");
+        let added = add(
+            &config_path,
+            workspace_root,
+            Some("api".to_string()),
+            Some("rust".to_string()),
+        )
+        .expect("retry add");
+        assert_eq!(added.name, "api");
+    }
+
+    #[test]
     fn update_refuses_primary_config_template_and_validates_remembered_template() {
         let root = tempfile::tempdir().expect("temp root");
         let workspace_root = root.path().join("api");
@@ -658,6 +773,7 @@ mod tests {
 
         let mut config = crate::config::load(&config_path).expect("load config");
         config.workspaces[0].template = None;
+        config.containers.clear();
         fs::write(&config_path, toml::to_string(&config).expect("serialize config"))
             .expect("write config");
         let invalid = update(&config_path, "api", "missing").expect_err("invalid template");

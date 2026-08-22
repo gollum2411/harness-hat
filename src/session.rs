@@ -382,7 +382,7 @@ fn exec_session(session: &SessionRecord, command: &[OsString]) -> Result<i32> {
 
 pub fn open(id: &str, editor: crate::cli::OpenEditor) -> Result<()> {
     let session = find(id)?;
-    open_session(id, &session, editor)
+    open_session(id, editor, attached_container_uri(&session))
 }
 
 pub(crate) fn open_for_legacy(
@@ -390,15 +390,14 @@ pub(crate) fn open_for_legacy(
     editor: crate::cli::OpenEditor,
 ) -> Result<()> {
     let session = find_for_legacy(id)?;
-    open_session(id, &session, editor)
+    open_session(id, editor, legacy_attached_container_uri(&session))
 }
 
 fn open_session(
     id: &str,
-    session: &SessionRecord,
     editor: crate::cli::OpenEditor,
+    uri: String,
 ) -> Result<()> {
-    let uri = attached_container_uri(session);
     let display = editor.display();
     let resolved = which::which(editor.binary()).with_context(|| {
         format!("editor `{display}` was not found on PATH — install it or provide a PATH wrapper")
@@ -416,10 +415,17 @@ fn open_session(
     Ok(())
 }
 
-
 fn attached_container_uri(session: &SessionRecord) -> String {
+    attached_container_uri_for_id(session, full_container_id(session))
+}
+
+fn legacy_attached_container_uri(session: &SessionRecord) -> String {
+    attached_container_uri_for_id(session, legacy_container_id(session))
+}
+
+fn attached_container_uri_for_id(session: &SessionRecord, container_id: &str) -> String {
     let mount_target = session.mount_target.as_deref().unwrap_or("/workspace");
-    let hex_id = hex_encode(session.container_id.as_bytes());
+    let hex_id = hex_encode(container_id.as_bytes());
     format!("vscode-remote://attached-container+{hex_id}{mount_target}")
 }
 
@@ -652,5 +658,56 @@ mod tests {
             "no running session with id '42'. Run `hat sh` to list sessions. \
              (Sessions only exist while the manager is running — is it still open?)"
         );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn final_review_legacy_editor_uri_uses_short_id_but_canonical_uses_full_id() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let _env_guard = crate::TEST_ENV_LOCK.lock().expect("test env lock");
+        let root = tempfile::tempdir().expect("temp root");
+        let bin = root.path().join("bin");
+        fs::create_dir(&bin).expect("bin");
+        let capture = root.path().join("editor-args.txt");
+        let docker = bin.join("docker");
+        fs::write(
+            &docker,
+            "#!/bin/sh\nprintf '0123456789abcdef0123456789abcdef\\thh-session\\tharness-hat.alias=42,harness-hat.workspace=api,harness-hat.template=rust,harness-hat.mount-target=/workspace\\n'\n",
+        )
+        .expect("docker wrapper");
+        let editor = bin.join("capture-editor");
+        fs::write(
+            &editor,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\n",
+        )
+        .expect("editor wrapper");
+        fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).expect("docker mode");
+        fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).expect("editor mode");
+
+        let original_path = std::env::var_os("PATH");
+        unsafe {
+            std::env::set_var("PATH", &bin);
+            std::env::set_var("CAPTURE", &capture);
+        }
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let editor = crate::cli::OpenEditor::new("capture-editor".into()).expect("editor");
+            super::open("42", editor.clone()).expect("canonical open");
+            assert_eq!(
+                fs::read_to_string(&capture).expect("canonical editor args"),
+                "--folder-uri\nvscode-remote://attached-container+3031323334353637383961626364656630313233343536373839616263646566/workspace\n"
+            );
+
+            super::open_for_legacy("42", editor).expect("legacy open");
+            assert_eq!(
+                fs::read_to_string(&capture).expect("legacy editor args"),
+                "--folder-uri\nvscode-remote://attached-container+303132333435363738396162/workspace\n"
+            );
+        }));
+        match original_path {
+            Some(value) => unsafe { std::env::set_var("PATH", value) },
+            None => unsafe { std::env::remove_var("PATH") },
+        }
+        result.expect("editor URI assertions must not panic");
     }
 }

@@ -272,7 +272,8 @@ pub fn add(
     name: Option<String>,
     template: Option<String>,
 ) -> Result<WorkspaceView> {
-    let mut config = load_config(config_path)?;
+    let mut config = crate::config::load_read_only(config_path)
+        .with_context(|| format!("loading config {}", config_path.display()))?;
     let canonical_path = path.canonicalize().with_context(|| {
         format!("canonicalizing workspace path {}", path.display())
     })?;
@@ -303,6 +304,7 @@ pub fn add(
     if workspace_name.trim().is_empty() {
         return Err(workspace_error("operation_failed", "workspace name must not be empty"));
     }
+    crate::config::reject_sensitive_workspace_path(&workspace_name, &canonical_path)?;
     if config
         .workspaces
         .iter()
@@ -570,6 +572,7 @@ mod tests {
     fn write_config(root: &Path, workspaces: Vec<WorkspaceConfig>) -> PathBuf {
         let config_path = root.join("harness-hat.toml");
         let mut config = Config::default();
+        config.logging.instance_id = Some("test-instance".to_string());
         config.docker_dir = root.join("docker");
         fs::create_dir_all(&config.docker_dir).expect("docker dir");
         config.manager.global_rules_file = root.join("global-rules.toml");
@@ -797,5 +800,55 @@ mod tests {
         )
         .expect_err("refresh failure must prevent view rebuild");
         assert!(error.to_string().contains("refresh failed"));
+    }
+    #[test]
+    fn final_review_add_rejects_sensitive_workspace_without_side_effects() {
+        let _env_guard = crate::TEST_ENV_LOCK.lock().expect("test env lock");
+        let root = tempfile::tempdir().expect("temp root");
+        let home = root.path().join("home");
+        let workspace_root = home.join(".ssh").join("project");
+        fs::create_dir_all(&workspace_root).expect("sensitive workspace");
+        let marker = workspace_root.join("existing.txt");
+        fs::write(&marker, b"untouched").expect("marker");
+        let config_path = root.path().join("harness-hat.toml");
+        let mut config = Config::default();
+        config.docker_dir = root.path().join("docker");
+        fs::create_dir_all(&config.docker_dir).expect("docker dir");
+        config.manager.global_rules_file = root.path().join("global-rules.toml");
+        fs::write(&config_path, toml::to_string(&config).expect("serialize config"))
+            .expect("write config");
+        let config_before = fs::read(&config_path).expect("config before");
+        assert!(
+            crate::config::load_read_only(&config_path)
+                .expect("load raw config")
+                .logging
+                .instance_id
+                .is_none()
+        );
+        let marker_before = fs::read(&marker).expect("marker before");
+        let rules_path = workspace_root.join("harness-rules.toml");
+        assert!(!rules_path.exists());
+
+        let original_home = std::env::var_os("HOME");
+        unsafe { std::env::set_var("HOME", &home) };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            add(
+                &config_path,
+                workspace_root.clone(),
+                Some("project".to_string()),
+                None,
+            )
+            .expect_err("sensitive workspace must be rejected before mutation")
+        }));
+        match original_home {
+            Some(value) => unsafe { std::env::set_var("HOME", value) },
+            None => unsafe { std::env::remove_var("HOME") },
+        }
+        let error = result.expect("sensitive workspace assertion must not panic");
+
+        assert!(error.to_string().contains("sensitive path"));
+        assert_eq!(fs::read(&config_path).expect("config after"), config_before);
+        assert_eq!(fs::read(&marker).expect("marker after"), marker_before);
+        assert!(!rules_path.exists(), "rules file must not be created");
     }
 }

@@ -87,8 +87,10 @@ pub(crate) fn find_pending(
     records: &[PendingApprovalRecord],
     id: &str,
 ) -> Option<PendingApprovalRecord> {
-    records.iter().find(|record| record.id() == id).cloned()
+    let lookup_id = normalize_approval_id(id).unwrap_or_else(|_| id.to_string());
+    records.iter().find(|record| record.id() == lookup_id).cloned()
 }
+
 pub(crate) fn normalize_approval_id(raw: &str) -> std::result::Result<String, ApprovalCommandError> {
     if raw.is_empty() || raw.len() > 4 || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(ApprovalCommandError::new(
@@ -107,6 +109,13 @@ pub(crate) fn normalize_approval_id(raw: &str) -> std::result::Result<String, Ap
     Ok(format!("{value:04}"))
 }
 
+pub(crate) fn find_pending_for_inspect(
+    records: &[PendingApprovalRecord],
+    raw_id: &str,
+) -> std::result::Result<PendingApprovalRecord, ApprovalCommandError> {
+    let lookup_id = normalize_approval_id(raw_id)?;
+    find_pending(records, &lookup_id).ok_or_else(|| approval_not_found(records, raw_id))
+}
 
 pub(crate) fn decide(
     connection: &ControlConnection,
@@ -136,8 +145,7 @@ fn run_legacy(command: ApprovalCommand) -> Result<()> {
         }
         ApprovalCommand::Inspect { id, json } => {
             let approvals = fetch_pending(&connection)?;
-            let approval = find_pending(&approvals, &id)
-                .ok_or_else(|| approval_not_found(&approvals, &id))?;
+            let approval = find_pending_for_inspect(&approvals, &id).map_err(anyhow::Error::new)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&approval)?);
             } else {
@@ -184,8 +192,7 @@ fn run_canonical_adapter(command: ApprovalCommand) -> Result<()> {
         }
         ApprovalCommand::Inspect { id, json } => {
             let approvals = fetch_pending(&connection)?;
-            let approval = find_pending(&approvals, &id)
-                .ok_or_else(|| approval_not_found(&approvals, &id))?;
+            let approval = find_pending_for_inspect(&approvals, &id).map_err(anyhow::Error::new)?;
             if json {
                 print_json(&Envelope::new(ApprovalPayload { approval }))?;
             } else {
@@ -371,8 +378,8 @@ fn print_approvals_table(approvals: &[PendingApprovalRecord]) {
 mod tests {
     use super::{
         ApprovalPayload, ApprovalsPayload, Envelope, PendingApprovalRecord, PendingApprovalsResponse,
-        approval_not_found, find_pending, format_approval_inspect, normalize_approval_id,
-        print_approvals_table, validate_trust_target,
+        approval_not_found, find_pending, find_pending_for_inspect, format_approval_inspect,
+        normalize_approval_id, print_approvals_table, validate_trust_target,
     };
     #[test]
     fn approval_id_normalization_matches_daemon_forms() {
@@ -525,5 +532,34 @@ mod tests {
         assert!(error.message.contains("allow"));
         assert!(error.message.contains("deny"));
         assert!(validate_trust_target(&records[2]).is_ok());
+    }
+
+    #[test]
+    fn final_review_inspect_lookup_normalizes_short_selector_for_shared_find_pending() {
+        let records = vec![PendingApprovalRecord::RulesChange {
+            id: "0042".to_string(),
+            path: "/workspace/api/harness-rules.toml".to_string(),
+        }];
+        let expected = records[0].clone();
+
+        assert_eq!(find_pending(&records, "42"), Some(expected.clone()));
+        assert_eq!(find_pending(&records, "0042"), Some(expected.clone()));
+        assert_eq!(
+            find_pending_for_inspect(&records, "42").expect("short selector lookup"),
+            expected.clone()
+        );
+        assert_eq!(
+            find_pending_for_inspect(&records, "0042").expect("padded selector lookup"),
+            expected
+        );
+
+        for raw in ["", "10000", "abcd"] {
+            let error = find_pending_for_inspect(&records, raw).expect_err("invalid selector");
+            assert_eq!(error.code, "invalid_id");
+            assert!(error.message.contains(raw), "{raw:?} missing from {}", error.message);
+        }
+        let not_found = find_pending_for_inspect(&records, "7").expect_err("missing selector");
+        assert_eq!(not_found.code, "not_found");
+        assert_eq!(not_found.message, "approval 7 is not pending (available: 0042)");
     }
 }

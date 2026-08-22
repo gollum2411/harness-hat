@@ -595,7 +595,7 @@ fn canonicalize_workspace_paths(config: &mut Config) -> Result<()> {
 /// Refuse workspaces whose canonical path equals or lives under user-secret or
 /// system-config directories. Mounting these into a container as `/workspace`
 /// rw would let any agent CLI exfiltrate or rewrite the host's credentials.
-fn reject_sensitive_workspace_path(name: &str, canonical: &Path) -> Result<()> {
+pub(crate) fn reject_sensitive_workspace_path(name: &str, canonical: &Path) -> Result<()> {
     if let Some(hit) = sensitive_path_hit(canonical) {
         anyhow::bail!(
             "workspace '{}': canonical_path {} resolves under a sensitive path ({}); refusing to mount",

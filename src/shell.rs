@@ -18,10 +18,7 @@ use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::process::Command;
 
-use crate::container::{
-    LABEL_ALIAS, LABEL_MOUNT_TARGET, LABEL_SHELL, LABEL_TEMPLATE, LABEL_WORKSPACE, SHELL_HOME,
-    SHELL_USER, parse_docker_label,
-};
+use crate::container::{LABEL_SHELL, SHELL_HOME, SHELL_USER};
 
 /// Entry point for the `sh` subcommand. With an id, attaches to that
 /// session, optionally running `args` as a command instead of bash; `kill`
@@ -58,24 +55,10 @@ pub fn run(id: Option<String>, kill: bool, args: Vec<OsString>) -> Result<i32> {
 /// The editor is an executable name, not a shell command. It must resolve on
 /// PATH and is invoked with exactly `--folder-uri <URI>`.
 pub fn open(id: &str, editor: crate::cli::OpenEditor) -> Result<()> {
-    let session = session_for_id(id)?;
-    let uri = attached_container_uri(&session);
-
-    let display = editor.display();
-    let resolved = resolve_editor(&editor)?;
-    let mut command = Command::new(&resolved);
-    crate::process_util::hide_console_window(&mut command);
-    let status = command
-        .args(["--folder-uri", &uri])
-        .status()
-        .with_context(|| format!("launching `{display}` from {}", resolved.display()))?;
-    if !status.success() {
-        bail!("`{display} --folder-uri {uri}` exited with {status}");
-    }
-    println!("Opened session {} in {display}.", normalize_id(id));
-    Ok(())
+    crate::session::open(id, editor)
 }
 
+#[cfg(test)]
 fn resolve_editor(editor: &crate::cli::OpenEditor) -> Result<std::path::PathBuf> {
     let display = editor.display();
     which::which(editor.binary()).with_context(|| {
@@ -83,12 +66,14 @@ fn resolve_editor(editor: &crate::cli::OpenEditor) -> Result<std::path::PathBuf>
     })
 }
 
+#[cfg(test)]
 fn attached_container_uri(session: &Session) -> String {
     let mount_target = session.mount_target.as_deref().unwrap_or("/workspace");
     let hex_id = hex_encode(session.container_id.as_bytes());
     format!("vscode-remote://attached-container+{hex_id}{mount_target}")
 }
 
+#[cfg(test)]
 fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -97,6 +82,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 #[derive(Clone)]
 pub(crate) struct Session {
     pub(crate) alias: String,
+    #[allow(dead_code)]
     pub(crate) container_id: String,
     pub(crate) workspace: String,
     pub(crate) template: String,
@@ -108,68 +94,43 @@ pub(crate) struct Session {
 /// in docker's natural order (newest first), so callers wanting most-recent
 /// behavior can take the first element.
 pub(crate) fn running_sessions() -> Result<Vec<Session>> {
-    let mut command = Command::new("docker");
-    crate::process_util::hide_console_window(&mut command);
-    let output = command
-        .args([
-            "ps",
-            "--filter",
-            &format!("label={LABEL_ALIAS}"),
-            "--format",
-            "{{.ID}}\t{{.Names}}\t{{.Labels}}",
-        ])
-        .output()
-        .context("running docker ps")?;
-    if !output.status.success() {
-        bail!(
-            "docker ps failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-
-    Ok(parse_running_sessions(&String::from_utf8_lossy(
-        &output.stdout,
-    )))
+    crate::session::running_for_legacy().map(|sessions| {
+        sessions
+            .into_iter()
+            .map(session_from_record)
+            .collect()
+    })
 }
 
+#[cfg(test)]
 fn parse_running_sessions(output: &str) -> Vec<Session> {
-    let mut sessions = Vec::new();
-    for line in output.lines() {
-        let mut columns = line.splitn(3, '\t');
-        let (Some(container_id), Some(name), Some(labels)) =
-            (columns.next(), columns.next(), columns.next())
-        else {
-            continue;
-        };
-        let Some(alias) = parse_docker_label(labels, LABEL_ALIAS) else {
-            continue;
-        };
-        sessions.push(Session {
-            alias: normalize_id(&alias),
-            container_id: container_id.trim().to_string(),
-            workspace: parse_docker_label(labels, LABEL_WORKSPACE).unwrap_or_default(),
-            template: parse_docker_label(labels, LABEL_TEMPLATE).unwrap_or_default(),
-            name: name.trim().to_string(),
-            mount_target: parse_docker_label(labels, LABEL_MOUNT_TARGET)
-                .filter(|target| !target.trim().is_empty()),
-        });
-    }
-    sessions
+    crate::session::parse_running_sessions(output)
+        .into_iter()
+        .map(session_from_record)
+        .collect()
 }
 
-/// Normalize a user-supplied id to the stored form. Numeric ids are rendered
-/// without leading zeroes so legacy padded ids (for example `0042`) still
-/// resolve to the new integer id `42`. Non-numeric or overflowing ids pass
-/// through unchanged.
+fn session_from_record(session: crate::session::SessionRecord) -> Session {
+    Session {
+        alias: session.id,
+        container_id: session.container_id,
+        workspace: session.workspace,
+        template: session.template,
+        name: session.docker_name,
+        mount_target: session.mount_target,
+    }
+}
+
 fn normalize_id(id: &str) -> String {
-    id.parse::<u64>()
-        .map(|value| value.to_string())
-        .unwrap_or_else(|_| id.to_string())
+    crate::session::normalize_id(id)
 }
 
 fn attach(id: &str, extra_args: &[OsString]) -> Result<i32> {
-    let session = session_for_id(id)?;
-    exec_into_container(&session.name, extra_args)
+    if extra_args.is_empty() {
+        crate::session::attach(id)
+    } else {
+        crate::session::exec(id, extra_args)
+    }
 }
 
 fn shell_exec_env_vars() -> Vec<String> {
@@ -246,25 +207,21 @@ fn terminate(id: &str) -> Result<()> {
 
 fn session_for_id(id: &str) -> Result<Session> {
     let wanted = normalize_id(id);
-    let sessions = running_sessions()?;
-    let mut matches: Vec<Session> = sessions.into_iter().filter(|s| s.alias == wanted).collect();
-
-    let session = match matches.len() {
-        0 => bail!(
-            "no running session with id '{wanted}'. Run `{} sh` to list sessions. \
-             (Sessions only exist while the manager is running — is it still open?)",
-            crate::cli::COMMAND_NAME
-        ),
-        1 => matches.remove(0),
-        many => {
-            // Aliases are deduped at launch, so this should not happen; pick the
-            // first deterministically rather than failing the user outright.
-            eprintln!("warning: {many} running sessions share id '{wanted}'; using the first");
-            matches.remove(0)
+    match crate::session::find(id) {
+        Ok(session) => Ok(session_from_record(session)),
+        Err(error)
+            if error
+                .downcast_ref::<crate::session::SessionNotFound>()
+                .is_some() =>
+        {
+            bail!(
+                "no running session with id '{wanted}'. Run `{} sh` to list sessions. \
+                 (Sessions only exist while the manager is running — is it still open?)",
+                crate::cli::COMMAND_NAME
+            )
         }
-    };
-
-    Ok(session)
+        Err(error) => Err(error),
+    }
 }
 
 /// Run `docker exec` against a container with optional trailing argv (or
@@ -465,8 +422,8 @@ fn restore_host_terminal_modes() {
 }
 
 fn list() -> Result<()> {
-    let mut sessions = running_sessions()?;
-    sessions.sort_by(|a, b| compare_ids(&a.alias, &b.alias));
+    let mut sessions = crate::session::running_for_legacy()?;
+    sessions.sort_by(|left, right| crate::session::compare_ids(&left.id, &right.id));
     if sessions.is_empty() {
         println!(
             "No running harness-hat sessions. Sessions only exist while the manager is \
@@ -476,47 +433,7 @@ fn list() -> Result<()> {
         return Ok(());
     }
 
-    let ws_width = sessions
-        .iter()
-        .map(|s| s.workspace.len())
-        .chain(std::iter::once("WORKSPACE".len()))
-        .max()
-        .unwrap_or(0);
-    let container_width = sessions
-        .iter()
-        .map(|s| s.container_id.len())
-        .chain(std::iter::once("CONTAINER".len()))
-        .max()
-        .unwrap_or(0);
-    let tpl_width = sessions
-        .iter()
-        .map(|s| s.template.len())
-        .chain(std::iter::once("TEMPLATE".len()))
-        .max()
-        .unwrap_or(0);
-
-    println!(
-        "{:<8}{:<cid$}  {:<ws$}  {:<tpl$}",
-        "SESSION",
-        "CONTAINER",
-        "WORKSPACE",
-        "TEMPLATE",
-        cid = container_width + 2,
-        ws = ws_width + 2,
-        tpl = tpl_width
-    );
-    for session in &sessions {
-        println!(
-            "{:<8}{:<cid$}  {:<ws$}  {:<tpl$}",
-            session.alias,
-            session.container_id,
-            session.workspace,
-            session.template,
-            cid = container_width + 2,
-            ws = ws_width + 2,
-            tpl = tpl_width
-        );
-    }
+    println!("{}", crate::session::format_list(&sessions));
     println!(
         "\nAttach with: {} sh <ID>\nStop with: {} sh <ID> --kill",
         crate::cli::COMMAND_NAME,
@@ -525,13 +442,9 @@ fn list() -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn compare_ids(left: &str, right: &str) -> std::cmp::Ordering {
-    match (left.parse::<u64>(), right.parse::<u64>()) {
-        (Ok(left), Ok(right)) => left.cmp(&right),
-        (Ok(_), Err(_)) => std::cmp::Ordering::Less,
-        (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
-        (Err(_), Err(_)) => left.cmp(right),
-    }
+    crate::session::compare_ids(left, right)
 }
 
 #[cfg(test)]

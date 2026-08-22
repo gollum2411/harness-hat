@@ -18,6 +18,7 @@ pub mod command_output;
 pub mod control_client;
 pub mod approvals;
 pub mod cli;
+pub mod session;
 pub mod config;
 pub mod container;
 mod fs_util;

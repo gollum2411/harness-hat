@@ -493,12 +493,19 @@ pub struct ExecJobSendResponse {
     pub message: String,
 }
 
-/// Request payload accepted by the container stop endpoint.
+/// Request payload accepted by the in-container session-token stop endpoint.
 #[derive(Debug, Deserialize)]
 pub struct StopRequest {}
 
-/// Response payload returned by the container stop endpoint.
-#[derive(Debug, Serialize)]
+/// Request payload accepted by the host CLI session stop endpoint.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct HostSessionStopRequest {
+    pub workspace_name: String,
+    pub container_id: String,
+}
+
+/// Response payload returned by both container stop endpoints.
+#[derive(Debug, Serialize, Deserialize)]
 pub struct StopResponse {
     pub ok: bool,
 }
@@ -534,6 +541,13 @@ impl SessionRegistry {
     pub fn get(&self, session_token: &str) -> Option<SessionIdentity> {
         let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         map.get(session_token).cloned()
+    }
+
+    pub fn contains_identity(&self, workspace_name: &str, container_id: &str) -> bool {
+        let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        map.values().any(|identity| {
+            identity.workspace_name == workspace_name && identity.container_id == container_id
+        })
     }
 }
 
@@ -740,6 +754,7 @@ pub async fn run_with_listener(
     // via `tokio::time::timeout` and `control_concurrency_semaphore()`.
     let router = Router::new()
         .route("/container/stop", post(stop_handler))
+        .route("/sessions/stop", post(host_session_stop_handler))
         .route("/workspace/launch", post(workspace_launch_handler))
         .route("/daemon/restart", post(daemon_restart_handler))
         .route("/approvals", get(approvals_list_handler))
@@ -1090,6 +1105,111 @@ pub(super) async fn stop_handler(
         response_tx: Some(response_tx),
     };
     if state.stop_tx.send(item).await.is_err() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ErrorResponse {
+                error: "manager_shutting_down".into(),
+                reason: "manager is shutting down".into(),
+            }),
+        )
+            .into_response();
+    }
+
+    match tokio::time::timeout(CONTROL_HANDLER_TIMEOUT, response_rx).await {
+        Ok(Ok(ContainerStopDecision::Stopped)) => {
+            record_audit(
+                &state,
+                stop_audit_entry(&identity.workspace_name, DecisionKind::Approved, "stopped"),
+            )
+            .await;
+            Json(StopResponse { ok: true }).into_response()
+        }
+        Ok(Ok(ContainerStopDecision::NotFound)) => {
+            record_audit(
+                &state,
+                stop_audit_entry(&identity.workspace_name, DecisionKind::Denied, "not_found"),
+            )
+            .await;
+            (
+                StatusCode::NOT_FOUND,
+                Json(ErrorResponse {
+                    error: "not_found".into(),
+                    reason: "no running container matched the request".into(),
+                }),
+            )
+                .into_response()
+        }
+        Ok(Err(_)) | Err(_) => {
+            record_audit(
+                &state,
+                stop_audit_entry(&identity.workspace_name, DecisionKind::TimedOut, "timeout"),
+            )
+            .await;
+            (
+                StatusCode::REQUEST_TIMEOUT,
+                Json(ErrorResponse {
+                    error: "timeout".into(),
+                    reason: "timed out waiting for the container stop request".into(),
+                }),
+            )
+                .into_response()
+        }
+    }
+}
+
+pub(super) async fn host_session_stop_handler(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Json(request): Json<HostSessionStopRequest>,
+) -> Response {
+    let semaphore = control_concurrency_semaphore();
+    let _permit = match semaphore.try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ErrorResponse {
+                    error: "busy".into(),
+                    reason: "control server is at its concurrency limit".into(),
+                }),
+            )
+                .into_response();
+        }
+    };
+
+    if let Err(response) = require_bearer(&state, &headers) {
+        return response;
+    }
+    if !state
+        .sessions
+        .contains_identity(&request.workspace_name, &request.container_id)
+    {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ErrorResponse {
+                error: "not_found".into(),
+                reason: "no registered session matched the request".into(),
+            }),
+        )
+            .into_response();
+    }
+
+    let (response_tx, response_rx) = oneshot::channel::<ContainerStopDecision>();
+    let identity = SessionIdentity {
+        workspace_name: request.workspace_name,
+        container_id: request.container_id,
+        mount_target: String::new(),
+    };
+    if state
+        .stop_tx
+        .send(ContainerStopItem {
+            workspace_name: identity.workspace_name.clone(),
+            container_id: identity.container_id.clone(),
+            response_tx: Some(response_tx),
+        })
+        .await
+        .is_err()
+    {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(ErrorResponse {
@@ -1521,6 +1641,92 @@ mod tests {
             require_session_context(&state, &headers).expect("session context");
         assert_eq!(session_token, "session");
         assert_eq!(identity.workspace_name, "workspace");
+    }
+
+    #[tokio::test]
+    async fn host_session_stop_requires_daemon_bearer() {
+        let state = test_server_state(SessionRegistry::default(), ExecJobRegistry::default());
+        let response = host_session_stop_handler(
+            State(Arc::new(state)),
+            HeaderMap::new(),
+            Json(HostSessionStopRequest {
+                workspace_name: "workspace".to_string(),
+                container_id: "container".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn host_session_stop_queues_one_registered_identity() {
+        let registry = SessionRegistry::default();
+        registry.insert(
+            "session".to_string(),
+            SessionIdentity {
+                workspace_name: "workspace".to_string(),
+                container_id: "container".to_string(),
+                mount_target: "/workspace".to_string(),
+            },
+        );
+        let mut state = test_server_state(registry, ExecJobRegistry::default());
+        let (stop_tx, mut stop_rx) = mpsc::channel(1);
+        state.stop_tx = stop_tx;
+        let state = Arc::new(state);
+        let task = tokio::spawn(host_session_stop_handler(
+            State(Arc::clone(&state)),
+            HeaderMap::from_iter([(
+                axum::http::header::AUTHORIZATION,
+                HeaderValue::from_static("Bearer token"),
+            )]),
+            Json(HostSessionStopRequest {
+                workspace_name: "workspace".to_string(),
+                container_id: "container".to_string(),
+            }),
+        ));
+        let item = stop_rx.recv().await.expect("queued stop item");
+        assert_eq!(item.workspace_name, "workspace");
+        assert_eq!(item.container_id, "container");
+        let sender = item.response_tx.expect("stop response sender");
+        assert!(sender.send(ContainerStopDecision::Stopped).is_ok());
+        assert_eq!(task.await.expect("stop handler task").status(), StatusCode::OK);
+        assert!(stop_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn host_session_stop_rejects_identity_absent_from_registry() {
+        let (stop_tx, mut stop_rx) = mpsc::channel(1);
+        let mut state = test_server_state(SessionRegistry::default(), ExecJobRegistry::default());
+        state.stop_tx = stop_tx;
+        let response = host_session_stop_handler(
+            State(Arc::new(state)),
+            HeaderMap::from_iter([(
+                axum::http::header::AUTHORIZATION,
+                HeaderValue::from_static("Bearer token"),
+            )]),
+            Json(HostSessionStopRequest {
+                workspace_name: "workspace".to_string(),
+                container_id: "container".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(stop_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn container_stop_route_still_requires_session_token() {
+        let state = test_server_state(SessionRegistry::default(), ExecJobRegistry::default());
+        let response = stop_handler(
+            State(Arc::new(state)),
+            HeaderMap::from_iter([(
+                axum::http::header::AUTHORIZATION,
+                HeaderValue::from_static("Bearer token"),
+            )]),
+            Json(StopRequest {}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

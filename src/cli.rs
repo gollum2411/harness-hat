@@ -56,6 +56,11 @@ pub enum Command {
         #[arg(skip)]
         open: Option<OpenEditor>,
     },
+    /// Inspect and operate on running sessions discovered from Docker.
+    Session {
+        #[command(subcommand)]
+        command: SessionCommand,
+    },
     /// Attach to (or start) a session for the current working directory.
     ///
     /// If the cwd is inside a configured workspace and a session is already
@@ -129,6 +134,40 @@ pub enum Command {
     /// main thread / event loop; not intended for direct end-user use.
     #[command(name = "__dialog", hide = true, subcommand)]
     Dialog(DialogCommand),
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum SessionCommand {
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    Inspect {
+        #[arg(value_name = "ID")]
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Attach {
+        #[arg(value_name = "ID")]
+        id: String,
+    },
+    Exec {
+        #[arg(value_name = "ID")]
+        id: String,
+        #[arg(last = true, required = true, num_args = 1.., allow_hyphen_values = true)]
+        command: Vec<OsString>,
+    },
+    Open {
+        #[arg(value_name = "ID")]
+        id: String,
+        #[arg(value_name = "EDITOR")]
+        editor: OsString,
+    },
+    Stop {
+        #[arg(value_name = "ID")]
+        id: String,
+    },
 }
 
 /// An executable name accepted by `sh ID open EDITOR` and `ws open EDITOR`.
@@ -346,8 +385,9 @@ fn parse_editor(value: &OsString) -> Result<OpenEditor> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ApprovalCommand, Command, DialogCommand, parse_from};
+    use super::{ApprovalCommand, Command, DialogCommand, SessionCommand, parse_from};
     use std::ffi::{OsStr, OsString};
+    use clap::Parser;
     use std::path::PathBuf;
 
     fn argv(parts: &[&str]) -> Vec<OsString> {
@@ -401,6 +441,91 @@ mod tests {
         assert_eq!(id, "42");
         assert_eq!(editor.binary(), OsStr::new("codium"));
         assert!(args.is_empty());
+    }
+
+    #[test]
+    fn session_list_parses_json_flag() {
+        let cli = parse_from(argv(&["hat", "session", "list", "--json"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Session {
+                command: SessionCommand::List { json: true }
+            })
+        ));
+    }
+
+    #[test]
+    fn session_inspect_parses_id_and_json_flag() {
+        let cli = parse_from(argv(&["hat", "session", "inspect", "42", "--json"]))
+            .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Session {
+                command: SessionCommand::Inspect { id, json: true }
+            }) if id == "42"
+        ));
+    }
+
+    #[test]
+    fn session_attach_parses_id() {
+        let cli = parse_from(argv(&["hat", "session", "attach", "42"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Session {
+                command: SessionCommand::Attach { id }
+            }) if id == "42"
+        ));
+    }
+
+    #[test]
+    fn session_exec_parses_required_separator_and_preserves_command() {
+        let cli = parse_from(argv(&[
+            "hat", "session", "exec", "42", "--", "cargo", "test", "--all",
+        ]))
+        .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Session {
+                command: SessionCommand::Exec { id, command }
+            }) if id == "42"
+                && command == vec![OsString::from("cargo"), OsString::from("test"), OsString::from("--all")]
+        ));
+    }
+
+    #[test]
+    fn session_open_parses_id_and_editor() {
+        let cli = parse_from(argv(&["hat", "session", "open", "42", "codium"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Session {
+                command: SessionCommand::Open { id, editor }
+            }) if id == "42" && editor == OsString::from("codium")
+        ));
+    }
+
+    #[test]
+    fn session_stop_parses_id() {
+        let cli = parse_from(argv(&["hat", "session", "stop", "42"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Session {
+                command: SessionCommand::Stop { id }
+            }) if id == "42"
+        ));
+    }
+
+    #[test]
+    fn workspace_list_remains_legacy_command_with_trailing_args() {
+        let cli = parse_from(argv(&["hat", "workspace", "list"])).expect("parse");
+        let Some(Command::Workspace { args, .. }) = cli.command else {
+            panic!("expected legacy workspace command");
+        };
+        assert_eq!(args, vec![OsString::from("list")]);
+    }
+
+    #[test]
+    fn workspaces_plural_is_not_a_canonical_alias() {
+        assert!(super::CliOptions::try_parse_from(argv(&["hat", "workspaces"])).is_err());
     }
 
     #[test]

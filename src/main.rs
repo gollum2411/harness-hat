@@ -105,6 +105,24 @@ async fn main() -> Result<()> {
             let code = harness_hat::shell::run(id, kill, args)?;
             std::process::exit(code);
         }
+        Some(Command::Session { command }) => {
+            let json = matches!(
+                &command,
+                harness_hat::cli::SessionCommand::List { json: true }
+                    | harness_hat::cli::SessionCommand::Inspect { json: true, .. }
+            );
+            let result = tokio::task::spawn_blocking(move || run_session(command))
+                .await
+                .context("session task panicked")?;
+            match result {
+                Ok(code) => std::process::exit(code),
+                Err(error) => {
+                    let command_error = session_command_error(&error);
+                    harness_hat::command_output::print_error(&command_error, json);
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(Command::Workspace {
             list,
             template,
@@ -155,4 +173,55 @@ async fn main() -> Result<()> {
         None => harness_hat::manager::run().await?,
     }
     Ok(())
+}
+fn run_session(command: harness_hat::cli::SessionCommand) -> anyhow::Result<i32> {
+    use harness_hat::command_output::{Envelope, print_json};
+    use harness_hat::session::{SessionPayload, SessionsPayload};
+
+    match command {
+        harness_hat::cli::SessionCommand::List { json } => {
+            let sessions = harness_hat::session::running()?;
+            if json {
+                let payload = SessionsPayload {
+                    sessions: sessions.iter().map(|session| session.view()).collect(),
+                };
+                print_json(&Envelope::new(payload))?;
+            } else {
+                println!("{}", harness_hat::session::format_list(&sessions));
+            }
+            Ok(0)
+        }
+        harness_hat::cli::SessionCommand::Inspect { id, json } => {
+            let view = harness_hat::session::inspect(&id)?;
+            if json {
+                print_json(&Envelope::new(SessionPayload { session: view }))?;
+            } else {
+                println!("{}", harness_hat::session::format_inspect(&view));
+            }
+            Ok(0)
+        }
+        harness_hat::cli::SessionCommand::Attach { id } => harness_hat::session::attach(&id),
+        harness_hat::cli::SessionCommand::Exec { id, command } => {
+            harness_hat::session::exec(&id, &command)
+        }
+        harness_hat::cli::SessionCommand::Open { id, editor } => {
+            let editor = harness_hat::cli::OpenEditor::new(editor)?;
+            harness_hat::session::open(&id, editor)?;
+            Ok(0)
+        }
+        harness_hat::cli::SessionCommand::Stop { id } => {
+            harness_hat::session::stop(&id)?;
+            Ok(0)
+        }
+    }
+}
+
+fn session_command_error(error: &anyhow::Error) -> harness_hat::command_output::CommandError {
+    if let Some(not_found) = error.downcast_ref::<harness_hat::session::SessionNotFound>() {
+        return harness_hat::command_output::CommandError::new(
+            "not_found",
+            format!("session {} is not running", not_found.id),
+        );
+    }
+    harness_hat::command_output::CommandError::new("operation_failed", error.to_string())
 }

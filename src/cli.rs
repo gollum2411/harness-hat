@@ -168,6 +168,12 @@ pub enum SessionCommand {
         #[arg(value_name = "ID")]
         id: String,
     },
+    Start {
+        #[arg(value_name = "WORKSPACE")]
+        workspace: String,
+        #[arg(long, value_name = "NAME")]
+        template: Option<String>,
+    },
 }
 
 /// An executable name accepted by `sh ID open EDITOR` and `ws open EDITOR`.
@@ -513,6 +519,18 @@ mod tests {
             }) if id == "42"
         ));
     }
+    #[test]
+    fn session_start_parses_workspace_and_template() {
+        let cli = parse_from(argv(&["hat", "session", "start", "api", "--template", "rust"]))
+            .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Session {
+                command: SessionCommand::Start { workspace, template }
+            }) if workspace == "api" && template.as_deref() == Some("rust")
+        ));
+    }
+
 
     #[test]
     fn workspace_list_remains_legacy_command_with_trailing_args() {

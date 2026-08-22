@@ -59,6 +59,22 @@ impl std::fmt::Display for SessionNotFound {
 
 impl std::error::Error for SessionNotFound {}
 
+/// Start a fresh session for a registered workspace without attaching or
+/// persisting a template override.
+pub fn start(
+    workspace: String,
+    template: Option<String>,
+) -> Result<crate::workspace::StartedSession> {
+    crate::workspace::start_registered_session(crate::workspace::StartSessionRequest {
+        explicit_config: None,
+        workspace_name: workspace,
+        template_override: template,
+        persist_template: false,
+        force_rebuild: false,
+        launch_cwd: None,
+    })
+}
+
 impl SessionRecord {
     pub fn view(&self) -> SessionView {
         SessionView {

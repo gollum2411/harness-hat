@@ -213,10 +213,28 @@ fn run_session(command: harness_hat::cli::SessionCommand) -> anyhow::Result<i32>
             harness_hat::session::stop(&id)?;
             Ok(0)
         }
+        harness_hat::cli::SessionCommand::Start { workspace, template } => {
+            let started = harness_hat::session::start(workspace, template)?;
+            println!("{}", started.id);
+            Ok(0)
+        }
     }
 }
 
 fn session_command_error(error: &anyhow::Error) -> harness_hat::command_output::CommandError {
+    if let Some(failure) = error.downcast_ref::<harness_hat::workspace::StartSessionFailure>() {
+        let code = match failure {
+            harness_hat::workspace::StartSessionFailure::WorkspaceNotFound { .. }
+            | harness_hat::workspace::StartSessionFailure::TemplateNotFound { .. } => "not_found",
+            harness_hat::workspace::StartSessionFailure::DaemonUnavailable { .. } => {
+                "daemon_unavailable"
+            }
+            harness_hat::workspace::StartSessionFailure::OperationFailed { .. } => {
+                "operation_failed"
+            }
+        };
+        return harness_hat::command_output::CommandError::new(code, failure.to_string());
+    }
     if let Some(not_found) = error.downcast_ref::<harness_hat::session::SessionNotFound>() {
         return harness_hat::command_output::CommandError::new(
             "not_found",

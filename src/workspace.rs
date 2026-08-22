@@ -19,6 +19,59 @@ use std::time::{Duration, Instant};
 use crate::config::{Config, ContainerDef, WorkspaceConfig};
 use crate::control_client::{ControlConnection, decode_json};
 
+/// Parameters for a fresh launch of an already registered workspace.
+#[derive(Debug, Clone)]
+pub struct StartSessionRequest {
+    pub explicit_config: Option<PathBuf>,
+    pub workspace_name: String,
+    pub template_override: Option<String>,
+    pub persist_template: bool,
+    pub force_rebuild: bool,
+    pub launch_cwd: Option<PathBuf>,
+}
+
+/// The stable identity and launch metadata returned after a fresh session is ready.
+#[derive(Debug, Clone)]
+pub struct StartedSession {
+    pub id: String,
+    pub docker_name: String,
+    pub workspace_name: String,
+    pub template: String,
+    pub mount_target: String,
+}
+
+/// Structured failures used by the canonical session-start renderer.
+#[derive(Debug)]
+pub enum StartSessionFailure {
+    WorkspaceNotFound { name: String, available: Vec<String> },
+    TemplateNotFound { name: String, available: Vec<String> },
+    DaemonUnavailable { message: String },
+    OperationFailed { message: String },
+}
+
+impl std::fmt::Display for StartSessionFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::WorkspaceNotFound { name, available } => write!(
+                f,
+                "workspace '{name}' is not configured (available: {})",
+                available.join(", ")
+            ),
+            Self::TemplateNotFound { name, available } => write!(
+                f,
+                "container template '{name}' is not configured (available: {})",
+                available.join(", ")
+            ),
+            Self::DaemonUnavailable { message } | Self::OperationFailed { message } => {
+                f.write_str(message)
+            }
+        }
+    }
+}
+
+impl std::error::Error for StartSessionFailure {}
+
+
 /// Entry point for workspace/session launch. `explicit_config` is reserved for
 /// the daemon-attached client so it uses the service's exact config.
 pub fn run(
@@ -103,58 +156,40 @@ pub fn run(
             }
             return attach_and_report(&session.name, &args, Some(&workdir));
         }
-        let rules_path = workspace_rules_path(&matched.canonical_path);
-        let rules = crate::rules::load(&rules_path)?;
-        // Command-line selection takes precedence, followed by an explicit
-        // primary-config override, then the workspace-local remembered value.
-        let effective_override = template_override
-            .as_deref()
-            .or(matched.template.as_deref())
-            .or(rules.template.as_deref());
-        let template = choose_template(
-            &config,
-            matched.canonical_path.as_path(),
-            effective_override,
+        let response = start_registered_session_with_prompt(
+            StartSessionRequest {
+                explicit_config: Some(config_path.clone()),
+                workspace_name: matched.name.clone(),
+                template_override: template_override.clone(),
+                persist_template: true,
+                force_rebuild,
+                launch_cwd: matched.mount_cwd.then(|| pwd.clone()),
+            },
             launch_only,
-        )?;
-        // Primary config values are explicit overrides. All remembered choices
-        // belong to the workspace and are persisted in harness-rules.toml.
-        if matched.template.is_none() && rules.template.as_deref() != Some(&template) {
-            save_workspace_template(&rules_path, &template)?;
-        }
-        let terminal_env = crate::shell::shell_exec_env_pairs_with_passthrough(
-            env_passthrough_for_template(&config, &template),
-        );
-        let launch_cwd = matched.mount_cwd.then(|| pwd.to_str()).flatten();
-        let resp = post_launch(
-            &connection,
-            &matched.name,
-            &template,
-            force_rebuild,
-            launch_cwd,
-            terminal_env,
         )?;
         status(
             launch_only,
-            format!("launched session {} ({})", resp.alias, resp.docker_name),
+            format!(
+                "launched session {} ({})",
+                response.id, response.docker_name
+            ),
         );
-        wait_for_container_running(&resp.docker_name, Duration::from_secs(15))?;
         if launch_only {
-            println!("{}", resp.alias);
+            println!("{}", response.id);
             return Ok(0);
         }
         if let Some(editor) = open_editor {
-            crate::shell::open(&resp.alias, editor)?;
+            crate::shell::open(&response.id, editor)?;
             return Ok(0);
         }
         // `mount_cwd` deliberately mounts a subdirectory as the mount root, so
         // relative-to-workspace translation is not safe for that legacy mode.
         let workdir = if matched.mount_cwd {
-            resp.mount_target.clone()
+            response.mount_target.clone()
         } else {
-            workspace_workdir(&matched, &pwd, &resp.mount_target)
+            workspace_workdir(&matched, &pwd, &response.mount_target)
         };
-        return attach_and_report(&resp.docker_name, &args, Some(&workdir));
+        return attach_and_report(&response.docker_name, &args, Some(&workdir));
     }
 
     let base = pwd
@@ -185,38 +220,133 @@ pub fn run(
         template: None,
         mount_cwd: false,
     });
-    let template = choose_template(
-        &config,
-        pwd.as_path(),
-        template_override.as_deref(),
+    let response = start_registered_session_with_prompt(
+        StartSessionRequest {
+            explicit_config: Some(config_path.clone()),
+            workspace_name: workspace_name.clone(),
+            template_override: template_override.clone(),
+            persist_template: true,
+            force_rebuild,
+            launch_cwd: None,
+        },
         launch_only,
-    )?;
-    save_workspace_template(&workspace_rules_path(&pwd), &template)?;
-    let terminal_env = crate::shell::shell_exec_env_pairs_with_passthrough(
-        env_passthrough_for_template(&config, &template),
-    );
-    let resp = post_launch(
-        &connection,
-        &workspace_name,
-        &template,
-        force_rebuild,
-        None,
-        terminal_env,
     )?;
     status(
         launch_only,
-        format!("launched session {} ({})", resp.alias, resp.docker_name),
+        format!(
+            "launched session {} ({})",
+            response.id, response.docker_name
+        ),
     );
-    wait_for_container_running(&resp.docker_name, Duration::from_secs(15))?;
     if launch_only {
-        println!("{}", resp.alias);
+        println!("{}", response.id);
         return Ok(0);
     }
     if let Some(editor) = open_editor {
-        crate::shell::open(&resp.alias, editor)?;
+        crate::shell::open(&response.id, editor)?;
         return Ok(0);
     }
-    attach_and_report(&resp.docker_name, &args, Some(&resp.mount_target))
+    attach_and_report(&response.docker_name, &args, Some(&response.mount_target))
+}
+
+/// Launch a fresh session for an exact, already registered workspace.
+///
+/// This operation deliberately does not inspect Docker for an existing session
+/// and never attaches. Callers choose their own post-launch behavior.
+pub fn start_registered_session(request: StartSessionRequest) -> Result<StartedSession> {
+    start_registered_session_with_prompt(request, true)
+}
+
+fn start_registered_session_with_prompt(
+    request: StartSessionRequest,
+    prompt_to_stderr: bool,
+) -> Result<StartedSession> {
+    let config_path = request
+        .explicit_config
+        .or_else(crate::manager::discover_default_config_path)
+        .ok_or_else(|| {
+            StartSessionFailure::DaemonUnavailable {
+                message: format!(
+                    "no harness-hat config available; run `{} init` to create one",
+                    crate::cli::COMMAND_NAME
+                ),
+            }
+        })?;
+    let config = crate::config::load(&config_path).map_err(|error| {
+        StartSessionFailure::OperationFailed {
+            message: format!("loading config {}: {error}", config_path.display()),
+        }
+    })?;
+    let workspace = config
+        .workspaces
+        .iter()
+        .find(|workspace| workspace.name == request.workspace_name)
+        .cloned()
+        .ok_or_else(|| {
+            StartSessionFailure::WorkspaceNotFound {
+                name: request.workspace_name.clone(),
+                available: config
+                    .workspaces
+                    .iter()
+                    .map(|workspace| workspace.name.clone())
+                    .collect(),
+            }
+        })?;
+    let template = resolve_template_for_workspace(
+        &config,
+        &workspace,
+        request.template_override.as_deref(),
+        request.persist_template,
+        prompt_to_stderr,
+    )?;
+    let token_path = config.logging.log_dir.join("token");
+    let connection = ControlConnection::from_config(&config).map_err(|error| {
+        StartSessionFailure::DaemonUnavailable {
+            message: format!(
+                "could not read manager token at {} — is the manager running?: {error}",
+                token_path.display()
+            ),
+        }
+    })?;
+    let control_url = connection.url("/").trim_end_matches('/').to_string();
+    probe_manager(&connection).map_err(|error| StartSessionFailure::DaemonUnavailable {
+        message: format!(
+            "manager is not reachable at {control_url} — start it in another terminal with `{}`: {error}",
+            crate::cli::COMMAND_NAME
+        ),
+    })?;
+
+    let terminal_env = crate::shell::shell_exec_env_pairs_with_passthrough(
+        env_passthrough_for_template(&config, &template),
+    );
+    let launch_cwd = request
+        .launch_cwd
+        .as_deref()
+        .and_then(|path| path.to_str());
+    let response = post_launch(
+        &connection,
+        &workspace.name,
+        &template,
+        request.force_rebuild,
+        launch_cwd,
+        terminal_env,
+    )
+    .map_err(|error| StartSessionFailure::OperationFailed {
+        message: error.to_string(),
+    })?;
+    wait_for_container_running(&response.docker_name, Duration::from_secs(15)).map_err(
+        |error| StartSessionFailure::OperationFailed {
+            message: error.to_string(),
+        },
+    )?;
+
+    Ok(StartedSession {
+        id: response.alias,
+        docker_name: response.docker_name,
+        workspace_name: workspace.name,
+        template,
+        mount_target: response.mount_target,
+    })
 }
 
 fn status(launch_only: bool, message: String) {
@@ -395,6 +525,111 @@ fn save_workspace_template(rules_path: &Path, template: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+fn resolve_registered_template(
+    config_path: &Path,
+    workspace_name: &str,
+    template_override: Option<&str>,
+    persist_template: bool,
+) -> Result<String> {
+    let config = crate::config::load(config_path)?;
+    let workspace = config
+        .workspaces
+        .iter()
+        .find(|workspace| workspace.name == workspace_name)
+        .cloned()
+        .ok_or_else(|| StartSessionFailure::WorkspaceNotFound {
+            name: workspace_name.to_string(),
+            available: config
+                .workspaces
+                .iter()
+                .map(|workspace| workspace.name.clone())
+                .collect(),
+        })?;
+    resolve_template_for_workspace(&config, &workspace, template_override, persist_template, true)
+}
+
+fn resolve_template_for_workspace(
+    config: &Config,
+    workspace: &WorkspaceConfig,
+    template_override: Option<&str>,
+    persist_template: bool,
+    prompt_to_stderr: bool,
+) -> Result<String> {
+    let rules_path = workspace_rules_path(&workspace.canonical_path);
+    let rules = crate::rules::load(&rules_path)?;
+    let selected = choose_template_from_config(
+        config,
+        &workspace.canonical_path,
+        template_override.or(workspace.template.as_deref()).or(remembered),
+        prompt_to_stderr,
+    )?;
+    if persist_template
+        && workspace.template.is_none()
+        && remembered != Some(selected.as_str())
+    {
+        save_workspace_template(&rules_path, &selected)?;
+    }
+    Ok(selected)
+}
+fn choose_template_from_config(
+    config: &Config,
+    workspace_path: &Path,
+    effective_override: Option<&str>,
+    prompt_to_stderr: bool,
+) -> Result<String> {
+    let templates = crate::config::resolve_workspace_container_templates(
+        workspace_path,
+        &config.defaults.containers,
+        &config.containers,
+    )
+    .map_err(|error| {
+        StartSessionFailure::OperationFailed {
+            message: format!("failed to scan {} templates: {error}", workspace_path.display()),
+        }
+    })?;
+    if let Some(name) = effective_override {
+        let name = name.trim();
+        if templates.iter().any(|template| template.name == name) {
+            return Ok(name.to_string());
+        }
+        return Err(StartSessionFailure::TemplateNotFound {
+            name: name.to_string(),
+            available: templates
+                .iter()
+                .map(|template| template.name.clone())
+                .collect(),
+        }
+        .into());
+    }
+    if templates.is_empty() {
+        return Err(StartSessionFailure::OperationFailed {
+            message: "config has no container templates configured".to_string(),
+        }
+        .into());
+    }
+    if templates.len() == 1 {
+        return Ok(templates[0].name.clone());
+    }
+    if !io::stdin().is_terminal() {
+        return Err(StartSessionFailure::OperationFailed {
+            message: format!(
+                "multiple container templates configured and stdin is not a TTY; re-run with `--template NAME` (available: {})",
+                templates
+                    .iter()
+                    .map(|template| template.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+        .into());
+    }
+    prompt_for_template(&templates, prompt_to_stderr)
+}
+
+
+
+
 /// Dedupe a candidate workspace name against `config.workspaces` by appending
 /// `-2`, `-3`, … until a free slot is found. Mirrors what users would write by
 /// hand when two repos share a directory basename.
@@ -519,50 +754,6 @@ fn env_passthrough_for_template<'a>(config: &'a Config, template: &str) -> &'a [
 
 // ── Template picker ─────────────────────────────────────────────────────────
 
-fn choose_template(
-    config: &Config,
-    workspace_path: &Path,
-    override_name: Option<&str>,
-    launch_only: bool,
-) -> Result<String> {
-    let templates = crate::config::resolve_workspace_container_templates(
-        workspace_path,
-        &config.defaults.containers,
-        &config.containers,
-    )
-    .map_err(|e| anyhow::anyhow!("failed to scan {} templates: {e}", workspace_path.display()))?;
-
-    if let Some(name) = override_name {
-        let name = name.trim();
-        if templates.iter().any(|c| c.name == name) {
-            return Ok(name.to_string());
-        }
-        let available = templates
-            .iter()
-            .map(|c| c.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        bail!("no container template named '{name}' in this config (available: {available})");
-    }
-    if templates.is_empty() {
-        bail!("config has no [container_profiles.*] entries — add at least one before launching");
-    }
-    if templates.len() == 1 {
-        return Ok(templates[0].name.clone());
-    }
-    if !io::stdin().is_terminal() {
-        bail!(
-            "multiple container templates configured and stdin is not a TTY; \
-             re-run with `--template NAME` (available: {})",
-            templates
-                .iter()
-                .map(|c| c.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
-    prompt_for_template(&templates, launch_only)
-}
 
 fn prompt_for_template(containers: &[ContainerDef], launch_only: bool) -> Result<String> {
     let mut prompt: Box<dyn Write> = if launch_only {
@@ -903,6 +1094,125 @@ mod tests {
                 .contains("template: python")
         );
     }
+    fn test_config_file(dir: &Path, workspace: WorkspaceConfig) -> PathBuf {
+        let path = dir.join("harness-hat.toml");
+        let mut config = Config::default();
+        config.docker_dir = dir.to_path_buf();
+        config.workspaces = vec![workspace];
+        config
+            .container_profiles
+            .insert("rust".to_string(), crate::config::ContainerProfile::default());
+        config
+            .container_profiles
+            .insert("python".to_string(), crate::config::ContainerProfile::default());
+        std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
+        path
+    }
+
+    #[test]
+    fn fresh_launch_template_override_wins_over_primary_and_remembered() {
+        let dir = tempfile::Builder::new()
+            .prefix("task3-")
+            .tempdir_in(std::env::current_dir().unwrap())
+            .unwrap();
+        let workspace_path = dir.path().join("api");
+        std::fs::create_dir_all(&workspace_path).unwrap();
+        let mut configured = workspace("api", workspace_path.to_str().unwrap());
+        configured.template = Some("python".to_string());
+        let config_path = test_config_file(dir.path(), configured);
+        let rules_path = workspace_rules_path(&workspace_path);
+        save_workspace_template(&rules_path, "rust").unwrap();
+
+        let selected = resolve_registered_template(
+            &config_path,
+            "api",
+            Some("rust"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(selected, "rust");
+    }
+
+    #[test]
+    fn fresh_launch_without_persistence_preserves_rules_bytes() {
+        let dir = tempfile::Builder::new()
+            .prefix("task3-")
+            .tempdir_in(std::env::current_dir().unwrap())
+            .unwrap();
+        let workspace_path = dir.path().join("api");
+        std::fs::create_dir_all(&workspace_path).unwrap();
+        let config_path = test_config_file(dir.path(), workspace("api", workspace_path.to_str().unwrap()));
+        let rules_path = workspace_rules_path(&workspace_path);
+        std::fs::write(&rules_path, "# preserved\ntemplate = \"rust\"\nextra = true\n").unwrap();
+        let before = std::fs::read(&rules_path).unwrap();
+
+        let selected = resolve_registered_template(&config_path, "api", Some("python"), false).unwrap();
+        assert_eq!(selected, "python");
+        assert_eq!(std::fs::read(&rules_path).unwrap(), before);
+    }
+
+    #[test]
+    fn legacy_persistence_writes_override_when_primary_is_not_set() {
+        let dir = tempfile::Builder::new()
+            .prefix("task3-")
+            .tempdir_in(std::env::current_dir().unwrap())
+            .unwrap();
+        let workspace_path = dir.path().join("api");
+        std::fs::create_dir_all(&workspace_path).unwrap();
+        let config_path = test_config_file(dir.path(), workspace("api", workspace_path.to_str().unwrap()));
+        let rules_path = workspace_rules_path(&workspace_path);
+        std::fs::write(&rules_path, "# preserved\ntemplate = \"rust\"\nextra = true\n").unwrap();
+
+        let selected = resolve_registered_template(&config_path, "api", Some("python"), true).unwrap();
+        assert_eq!(selected, "python");
+        assert_eq!(crate::rules::load(&rules_path).unwrap().template.as_deref(), Some("python"));
+        assert!(std::fs::read_to_string(&rules_path).unwrap().contains("extra = true"));
+    }
+
+    #[test]
+    fn unknown_workspace_error_lists_selector_and_available_names() {
+        let dir = tempfile::Builder::new()
+            .prefix("task3-")
+            .tempdir_in(std::env::current_dir().unwrap())
+            .unwrap();
+        let first = dir.path().join("api");
+        let second = dir.path().join("web");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let mut config = Config::default();
+        config.docker_dir = dir.path().to_path_buf();
+        config.workspaces = vec![
+            workspace("api", first.to_str().unwrap()),
+            workspace("web", second.to_str().unwrap()),
+        ];
+        let config_path = dir.path().join("harness-hat.toml");
+        std::fs::write(&config_path, toml::to_string(&config).unwrap()).unwrap();
+
+        let error = resolve_registered_template(&config_path, "missing", None, false).unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("missing"));
+        assert!(text.contains("api"));
+        assert!(text.contains("web"));
+    }
+
+    #[test]
+    fn noninteractive_multiple_templates_requires_override_and_lists_available_names() {
+        let dir = tempfile::Builder::new()
+            .prefix("task3-")
+            .tempdir_in(std::env::current_dir().unwrap())
+            .unwrap();
+        let workspace_path = dir.path().join("api");
+        std::fs::create_dir_all(&workspace_path).unwrap();
+        let config_path =
+            test_config_file(dir.path(), workspace("api", workspace_path.to_str().unwrap()));
+        let error = resolve_registered_template(&config_path, "api", None, false).unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("not a TTY") || text.contains("non-interactive"));
+        assert!(text.contains("rust"));
+        assert!(text.contains("python"));
+        assert!(text.contains("--template"));
+    }
+
 
     #[test]
     fn best_matching_returns_none_when_no_workspace_contains_pwd() {

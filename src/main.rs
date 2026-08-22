@@ -200,6 +200,26 @@ async fn main() -> Result<()> {
         Some(Command::Install { headless }) => {
             harness_hat::service::install(None, headless)?;
         }
+        Some(Command::Approval { command }) => {
+            let json = matches!(
+                &command,
+                harness_hat::cli::ApprovalCommand::List { json: true }
+                    | harness_hat::cli::ApprovalCommand::Inspect { json: true, .. }
+            );
+            let result = tokio::task::spawn_blocking(move || {
+                harness_hat::approvals::run_canonical(command)
+            })
+            .await
+            .context("approval task panicked")?;
+            match result {
+                Ok(()) => {}
+                Err(error) => {
+                    let command_error = approval_command_error(&error);
+                    harness_hat::command_output::print_error(&command_error, json);
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(Command::Approvals { command }) => {
             tokio::task::spawn_blocking(move || harness_hat::approvals::run(command))
                 .await
@@ -298,4 +318,38 @@ fn workspaces_command_error(
         return harness_hat::command_output::CommandError::new(error.code, error.message.clone());
     }
     harness_hat::command_output::CommandError::new("operation_failed", error.to_string())
+}
+
+fn approval_command_error(
+    error: &anyhow::Error,
+) -> harness_hat::command_output::CommandError {
+    if let Some(error) = error.downcast_ref::<harness_hat::approvals::ApprovalCommandError>() {
+        return harness_hat::command_output::CommandError::new(error.code, error.message.clone());
+    }
+
+    let text = error.to_string();
+    let Some((code, message)) = text.split_once(": ") else {
+        return harness_hat::command_output::CommandError::new("operation_failed", text);
+    };
+    let code = match code {
+        "invalid_id" => "invalid_id",
+        "not_found" => "not_found",
+        "manager_unavailable" => "manager_unavailable",
+        "busy" => "busy",
+        "docker_unavailable" => "docker_unavailable",
+        "timed_out" => "timed_out",
+        "denied" => "denied",
+        "too_many_jobs" => "too_many_jobs",
+        "input_backpressure" => "input_backpressure",
+        "not_running" => "not_running",
+        "refresh_failed" => "refresh_failed",
+        "invalid_rules" => "invalid_rules",
+        "incompatible_action" => "incompatible_action",
+        "rules_blocked" => "rules_blocked",
+        "ambiguous_workspace" => "ambiguous_workspace",
+        "rules_changed" => "rules_changed",
+        "conflict" => "conflict",
+        _ => return harness_hat::command_output::CommandError::new("operation_failed", text),
+    };
+    harness_hat::command_output::CommandError::new(code, message)
 }

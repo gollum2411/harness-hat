@@ -133,7 +133,12 @@ pub enum Command {
         #[arg(long)]
         headless: bool,
     },
-    /// List and decide approvals queued by the background daemon.
+    /// List, inspect, and decide approvals using the canonical resource contract.
+    Approval {
+        #[command(subcommand)]
+        command: ApprovalCommand,
+    },
+    /// Legacy plural shortcut; its list output retains the unversioned contract.
     Approvals {
         #[command(subcommand)]
         command: ApprovalCommand,
@@ -288,6 +293,13 @@ pub enum ApprovalCommand {
     /// List pending approvals.
     List {
         /// Emit stable machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect one pending approval with its complete review context.
+    Inspect {
+        #[arg(value_name = "ID")]
+        id: String,
         #[arg(long)]
         json: bool,
     },
@@ -972,7 +984,77 @@ mod tests {
             }) if id == "7"
         ));
     }
+    #[test]
+    fn approval_singular_and_plural_lists_parse_as_distinct_commands() {
+        let canonical = parse_from(argv(&["hat", "approval", "list", "--json"]))
+            .expect("parse canonical approval list");
+        assert!(matches!(
+            canonical.command,
+            Some(Command::Approval {
+                command: ApprovalCommand::List { json: true }
+            })
+        ));
 
+        let legacy = parse_from(argv(&["hat", "approvals", "list", "--json"]))
+            .expect("parse legacy approvals list");
+        assert!(matches!(
+            legacy.command,
+            Some(Command::Approvals {
+                command: ApprovalCommand::List { json: true }
+            })
+        ));
+    }
+
+    #[test]
+    fn approval_inspect_parses_for_both_resource_spellings() {
+        let canonical = parse_from(argv(&["hat", "approval", "inspect", "42", "--json"]))
+            .expect("parse canonical approval inspect");
+        assert!(matches!(
+            canonical.command,
+            Some(Command::Approval {
+                command: ApprovalCommand::Inspect { id, json: true }
+            }) if id == "42"
+        ));
+
+        let legacy = parse_from(argv(&["hat", "approvals", "inspect", "0042"]))
+            .expect("parse legacy approvals inspect");
+        assert!(matches!(
+            legacy.command,
+            Some(Command::Approvals {
+                command: ApprovalCommand::Inspect { id, json: false }
+            }) if id == "0042"
+        ));
+    }
+
+    #[test]
+    fn canonical_approval_actions_match_legacy_forms() {
+        let allow = parse_from(argv(&["hat", "approval", "allow", "42", "--remember"]))
+            .expect("parse canonical allow");
+        assert!(matches!(
+            allow.command,
+            Some(Command::Approval {
+                command: ApprovalCommand::Allow { id, remember: true }
+            }) if id == "42"
+        ));
+
+        let deny = parse_from(argv(&["hat", "approval", "deny", "0042"]))
+            .expect("parse canonical deny");
+        assert!(matches!(
+            deny.command,
+            Some(Command::Approval {
+                command: ApprovalCommand::Deny { id, remember: false }
+            }) if id == "0042"
+        ));
+
+        let trust = parse_from(argv(&["hat", "approval", "trust", "7"]))
+            .expect("parse canonical trust");
+        assert!(matches!(
+            trust.command,
+            Some(Command::Approval {
+                command: ApprovalCommand::Trust { id }
+            }) if id == "7"
+        ));
+    }
     #[test]
     fn template_list_parses_json_flag() {
         let cli = parse_from(argv(&["hat", "template", "list", "--json"])).expect("parse");

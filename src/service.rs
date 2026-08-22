@@ -583,8 +583,11 @@ mod tests {
 
     #[test]
     fn launchd_definition_reports_desktop_mode() {
-        let plist = "<key>Label</key><string>com.harness-hat.manager</string><key>RunAtLoad</key><true/>";
-        assert_eq!(parse_launchd_plist_mode(plist), Some("desktop".to_string()));
+        let plist = render_launchd_plist(
+            Path::new("/Applications/Harness & Hat/hat-daemon"),
+            Path::new("/Users/me/.config/harness-hat.toml"),
+        );
+        assert_eq!(parse_launchd_plist_mode(&plist), Some("desktop".to_string()));
     }
 
     #[test]

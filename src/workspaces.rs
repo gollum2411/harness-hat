@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 use crate::command_output::Envelope;
 use crate::config::{Config, WorkspaceConfig};
 use crate::session::SessionRecord;

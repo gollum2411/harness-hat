@@ -267,10 +267,19 @@ fn probe_manager(connection: &ControlConnection) -> Result<()> {
         .authorize(client.get(connection.url("/healthz")))
         .send()
         .context("connecting to manager")?;
-    if response.status().is_success() {
+    let status = response.status();
+    let body = response.bytes().context("reading manager health response")?;
+    if health_response_allows_reload(status, &body) {
         return Ok(());
     }
-    bail!("manager returned {} on /healthz", response.status());
+    bail!("manager returned {status} on /healthz");
+}
+
+fn health_response_allows_reload(status: reqwest::StatusCode, body: &[u8]) -> bool {
+    status.is_success()
+        || (status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+            && serde_json::from_slice::<crate::server::ErrorResponse>(body)
+                .is_ok_and(|error| error.error == "docker_unavailable"))
 }
 
 fn control_url(config: &Config, path: &str) -> String {
@@ -347,5 +356,30 @@ mod tests {
             text,
             "installed: true\nmode: headless\nreachable: false\nversion: null\nconfig_path: /home/me/.config/harness-hat/harness-hat.toml\ncontrol_endpoint: null\ndocker_available: null\ndocker_reason: null\nactive_sessions: null"
         );
+    }
+    #[test]
+    fn reload_probe_accepts_docker_unavailable_503() {
+        let body = serde_json::to_vec(&crate::server::ErrorResponse {
+            error: "docker_unavailable".to_string(),
+            reason: "docker is not running".to_string(),
+        })
+        .expect("serialize health error");
+        assert!(health_response_allows_reload(
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            &body,
+        ));
+    }
+
+    #[test]
+    fn reload_probe_rejects_unrelated_503() {
+        let body = serde_json::to_vec(&crate::server::ErrorResponse {
+            error: "manager_unavailable".to_string(),
+            reason: "stopping".to_string(),
+        })
+        .expect("serialize health error");
+        assert!(!health_response_allows_reload(
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            &body,
+        ));
     }
 }

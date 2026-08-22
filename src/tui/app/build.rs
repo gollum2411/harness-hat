@@ -1,7 +1,6 @@
 use super::*;
 
 impl App {
-    pub const BASE_IMAGE_TAG: &'static str = "harness-hat-base:local";
 
     pub(crate) fn start_docker_build(
         &mut self,
@@ -112,45 +111,6 @@ impl App {
         }
     }
 
-    pub fn build_commands_for(
-        dockerfile_path: &Path,
-        image: &str,
-        dockerfile_context: &Path,
-        base_dockerfile_dir: &Path,
-        no_cache: bool,
-    ) -> (Vec<String>, Option<Vec<String>>) {
-        let mut cmd = vec!["build".to_string()];
-        if no_cache {
-            cmd.push("--no-cache".to_string());
-        }
-        cmd.extend([
-            "-t".to_string(),
-            image.to_string(),
-            "-f".to_string(),
-            dockerfile_path.display().to_string(),
-            dockerfile_context.display().to_string(),
-        ]);
-        let base_cmd = if image == Self::BASE_IMAGE_TAG {
-            None
-        } else {
-            let mut base = vec!["build".to_string()];
-            if no_cache {
-                base.push("--no-cache".to_string());
-            }
-            base.extend([
-                "-t".to_string(),
-                Self::BASE_IMAGE_TAG.to_string(),
-                "-f".to_string(),
-                base_dockerfile_dir
-                    .join("harness-hat-base.dockerfile")
-                    .display()
-                    .to_string(),
-                base_dockerfile_dir.display().to_string(),
-            ]);
-            Some(base)
-        };
-        (cmd, base_cmd)
-    }
 
     pub fn dockerfile_stem_for_image(image: &str) -> String {
         let raw_name = image

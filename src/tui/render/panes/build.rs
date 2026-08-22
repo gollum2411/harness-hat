@@ -202,7 +202,7 @@ pub(crate) fn render_image_build(frame: &mut Frame, app: &mut App, area: Rect, d
         .unwrap_or_else(|| cfg.docker_dir.join(format!("{image_stem}.dockerfile")));
     let dockerfile_context = dockerfile_path.parent().unwrap_or(cfg.docker_dir.as_path());
     let docker_dir = cfg.docker_dir.as_path();
-    let (build_cmd, maybe_base_cmd) = App::build_commands_for(
+    let (build_cmd, maybe_base_cmd) = crate::rebuild::build_commands_for(
         dockerfile_path.as_path(),
         image,
         dockerfile_context,

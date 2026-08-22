@@ -37,6 +37,7 @@ pub mod shared_config;
 pub mod shell;
 pub mod state;
 pub mod telemetry;
+pub mod templates;
 pub mod tui;
 pub mod workspace;
 pub mod workspaces;

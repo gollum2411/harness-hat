@@ -5,8 +5,56 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const BASE_IMAGE: &str = "harness-hat-base:local";
+pub const BASE_IMAGE_TAG: &str = "harness-hat-base:local";
+const BASE_IMAGE: &str = BASE_IMAGE_TAG;
 const BASE_DOCKERFILE: &str = "harness-hat-base.dockerfile";
+
+/// Construct the Docker argv for one template and, when needed, its base
+/// image. The caller decides whether the optional base command should run
+/// based on image presence and cache policy.
+pub fn build_commands_for(
+    dockerfile_path: &Path,
+    image: &str,
+    dockerfile_context: &Path,
+    base_dockerfile_dir: &Path,
+    no_cache: bool,
+) -> (Vec<String>, Option<Vec<String>>) {
+    let mut cmd = vec!["build".to_string()];
+    if no_cache {
+        cmd.push("--no-cache".to_string());
+    }
+    cmd.extend([
+        "-t".to_string(),
+        image.to_string(),
+        "-f".to_string(),
+        dockerfile_path.display().to_string(),
+        dockerfile_context.display().to_string(),
+    ]);
+    let base_cmd = if image == BASE_IMAGE_TAG {
+        None
+    } else {
+        let mut base = vec!["build".to_string()];
+        if no_cache {
+            base.push("--no-cache".to_string());
+        }
+        base.extend([
+            "-t".to_string(),
+            BASE_IMAGE_TAG.to_string(),
+            "-f".to_string(),
+            base_dockerfile_dir
+                .join(BASE_DOCKERFILE)
+                .display()
+                .to_string(),
+            base_dockerfile_dir.display().to_string(),
+        ]);
+        Some(base)
+    };
+    (cmd, base_cmd)
+}
+
+pub(crate) fn needs_base_build(base_image_exists: bool, no_cache: bool) -> bool {
+    no_cache || !base_image_exists
+}
 
 /// Rebuild the base image, followed by selected templates (or every template
 /// found in the configured Docker directory when `requested_templates` is
@@ -143,9 +191,13 @@ fn run_docker_build(dockerfile: &Path, context: &Path, image: &str, no_cache: bo
 
 #[cfg(test)]
 mod tests {
-    use super::{discover_templates, select_templates};
+    use super::{BASE_IMAGE_TAG, build_commands_for, discover_templates, needs_base_build, select_templates};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
 
     #[test]
     fn discover_templates_ignores_base_and_non_dockerfiles() {
@@ -183,5 +235,59 @@ mod tests {
         let error = select_templates(&available, &["python".to_string()])
             .expect_err("unknown template must fail");
         assert!(error.to_string().contains("unknown template 'python'"));
+    }
+
+    #[test]
+    fn build_commands_use_template_context_and_optional_base_dependency() {
+        let dockerfile = PathBuf::from("/repo/services/custom.dockerfile");
+        let context = PathBuf::from("/repo/services");
+        let docker_dir = PathBuf::from("/docker");
+        let (template, base) = build_commands_for(
+            &dockerfile,
+            "harness-hat-local-repo-custom:local",
+            &context,
+            &docker_dir,
+            true,
+        );
+        assert_eq!(
+            template,
+            strings(&[
+                "build",
+                "--no-cache",
+                "-t",
+                "harness-hat-local-repo-custom:local",
+                "-f",
+                "/repo/services/custom.dockerfile",
+                "/repo/services",
+            ])
+        );
+        assert_eq!(
+            base,
+            Some(strings(&[
+                "build",
+                "--no-cache",
+                "-t",
+                BASE_IMAGE_TAG,
+                "-f",
+                "/docker/harness-hat-base.dockerfile",
+                "/docker",
+            ]))
+        );
+
+        let (_, base_for_base) = build_commands_for(
+            &PathBuf::from("/docker/harness-hat-base.dockerfile"),
+            BASE_IMAGE_TAG,
+            &docker_dir,
+            &docker_dir,
+            false,
+        );
+        assert!(base_for_base.is_none());
+    }
+
+    #[test]
+    fn base_dependency_selection_obeys_image_presence_and_no_cache() {
+        assert!(needs_base_build(false, false));
+        assert!(needs_base_build(true, true));
+        assert!(!needs_base_build(true, false));
     }
 }

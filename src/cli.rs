@@ -119,6 +119,11 @@ pub enum Command {
         #[arg(value_name = "TEMPLATE")]
         templates: Vec<String>,
     },
+    /// List, inspect, and build canonical container templates.
+    Template {
+        #[command(subcommand)]
+        command: TemplateCommand,
+    },
     /// Reload the daemon configuration and refresh its caches without stopping sessions.
     Restart,
     /// Install Harness Hat as a per-user background agent.
@@ -213,6 +218,38 @@ pub enum WorkspacesCommand {
         name: String,
         #[arg(long)]
         stop_sessions: bool,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum TemplateCommand {
+    List {
+        #[arg(long, value_name = "WORKSPACE")]
+        workspace: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    Inspect {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[arg(long, value_name = "WORKSPACE")]
+        workspace: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    Build {
+        #[arg(
+            value_name = "NAME",
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
+        names: Vec<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long, value_name = "WORKSPACE")]
+        workspace: Option<String>,
+        #[arg(long)]
+        no_cache: bool,
     },
 }
 
@@ -431,7 +468,7 @@ fn parse_editor(value: &OsString) -> Result<OpenEditor> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ApprovalCommand, Command, DialogCommand, SessionCommand, parse_from};
+    use super::{ApprovalCommand, Command, DialogCommand, SessionCommand, TemplateCommand, parse_from};
     use std::ffi::{OsStr, OsString};
     use clap::Parser;
     use std::path::PathBuf;
@@ -933,6 +970,114 @@ mod tests {
             Some(Command::Approvals {
                 command: ApprovalCommand::Trust { id }
             }) if id == "7"
+        ));
+    }
+
+    #[test]
+    fn template_list_parses_json_flag() {
+        let cli = parse_from(argv(&["hat", "template", "list", "--json"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Template {
+                command: TemplateCommand::List {
+                    workspace: None,
+                    json: true
+                }
+            })
+        ));
+    }
+
+    #[test]
+    fn template_list_parses_workspace_and_json_flag() {
+        let cli = parse_from(argv(&[
+            "hat",
+            "template",
+            "list",
+            "--workspace",
+            "api",
+            "--json",
+        ]))
+        .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Template {
+                command: TemplateCommand::List {
+                    workspace: Some(workspace),
+                    json: true
+                }
+            }) if workspace == "api"
+        ));
+    }
+
+    #[test]
+    fn template_inspect_parses_name_workspace_and_json_flag() {
+        let cli = parse_from(argv(&[
+            "hat",
+            "template",
+            "inspect",
+            "rust",
+            "--workspace",
+            "api",
+            "--json",
+        ]))
+        .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Template {
+                command: TemplateCommand::Inspect {
+                    name,
+                    workspace: Some(workspace),
+                    json: true
+                }
+            }) if name == "rust" && workspace == "api"
+        ));
+    }
+
+    #[test]
+    fn template_build_parses_names_and_no_cache() {
+        let cli = parse_from(argv(&[
+            "hat",
+            "template",
+            "build",
+            "rust",
+            "python",
+            "--no-cache",
+        ]))
+        .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Template {
+                command: TemplateCommand::Build {
+                    names,
+                    all: false,
+                    workspace: None,
+                    no_cache: true
+                }
+            }) if names == vec!["rust", "python"]
+        ));
+    }
+
+    #[test]
+    fn template_build_parses_all_and_workspace() {
+        let cli = parse_from(argv(&[
+            "hat",
+            "template",
+            "build",
+            "--all",
+            "--workspace",
+            "api",
+        ]))
+        .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Template {
+                command: TemplateCommand::Build {
+                    names,
+                    all: true,
+                    workspace: Some(workspace),
+                    no_cache: false
+                }
+            }) if names.is_empty() && workspace == "api"
         ));
     }
 }

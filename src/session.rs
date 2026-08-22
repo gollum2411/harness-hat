@@ -76,13 +76,24 @@ impl SessionRecord {
 }
 
 pub fn format_list(sessions: &[SessionRecord]) -> String {
+    format_list_with_container_id(sessions, full_container_id)
+}
+
+pub(crate) fn format_legacy_list(sessions: &[SessionRecord]) -> String {
+    format_list_with_container_id(sessions, legacy_container_id)
+}
+
+fn format_list_with_container_id(
+    sessions: &[SessionRecord],
+    container_id: fn(&SessionRecord) -> &str,
+) -> String {
     if sessions.is_empty() {
         return "No running sessions.".to_string();
     }
 
     let container_width = sessions
         .iter()
-        .map(|session| session.container_id.len())
+        .map(|session| container_id(session).len())
         .chain(std::iter::once("CONTAINER".len()))
         .max()
         .unwrap_or(0);
@@ -113,7 +124,7 @@ pub fn format_list(sessions: &[SessionRecord]) -> String {
         format!(
             "{:<8}{:<cid$}  {:<ws$}  {:<tpl$}",
             session.id,
-            session.container_id,
+            container_id(session),
             session.workspace,
             session.template,
             cid = container_width + 2,
@@ -122,6 +133,14 @@ pub fn format_list(sessions: &[SessionRecord]) -> String {
         )
     }));
     lines.join("\n")
+}
+
+fn full_container_id(session: &SessionRecord) -> &str {
+    &session.container_id
+}
+
+fn legacy_container_id(session: &SessionRecord) -> &str {
+    session.container_id.get(..12).unwrap_or(&session.container_id)
 }
 
 pub fn format_inspect(view: &SessionView) -> String {
@@ -153,17 +172,22 @@ pub(crate) fn running_for_legacy() -> Result<Vec<SessionRecord>> {
     discover_running()
 }
 
+fn docker_ps_args() -> [String; 6] {
+    [
+        "ps".to_string(),
+        "--no-trunc".to_string(),
+        "--filter".to_string(),
+        format!("label={LABEL_ALIAS}"),
+        "--format".to_string(),
+        "{{.ID}}\t{{.Names}}\t{{.Labels}}".to_string(),
+    ]
+}
+
 fn discover_running() -> Result<Vec<SessionRecord>> {
     let mut command = Command::new("docker");
     crate::process_util::hide_console_window(&mut command);
     let output = command
-        .args([
-            "ps",
-            "--filter",
-            &format!("label={LABEL_ALIAS}"),
-            "--format",
-            "{{.ID}}\t{{.Names}}\t{{.Labels}}",
-        ])
+        .args(docker_ps_args())
         .output()
         .context("running docker ps")?;
     if !output.status.success() {
@@ -234,6 +258,25 @@ pub fn find(id: &str) -> Result<SessionRecord> {
     }
 }
 
+pub(crate) fn find_for_legacy(id: &str) -> Result<SessionRecord> {
+    find(id).map_err(|error| {
+        if error.downcast_ref::<SessionNotFound>().is_some() {
+            legacy_not_found_error(id)
+        } else {
+            error
+        }
+    })
+}
+
+pub(crate) fn legacy_not_found_error(id: &str) -> anyhow::Error {
+    let wanted = normalize_id(id);
+    anyhow::Error::msg(format!(
+        "no running session with id '{wanted}'. Run `{} sh` to list sessions. \
+         (Sessions only exist while the manager is running — is it still open?)",
+        crate::cli::COMMAND_NAME
+    ))
+}
+
 pub fn inspect(id: &str) -> Result<SessionView> {
     let session = find(id)?;
     let mut command = Command::new("docker");
@@ -295,17 +338,51 @@ fn normalize_created_at(value: &str) -> Result<String> {
 
 pub fn attach(id: &str) -> Result<i32> {
     let session = find(id)?;
+    attach_session(&session)
+}
+
+pub(crate) fn attach_for_legacy(id: &str) -> Result<i32> {
+    let session = find_for_legacy(id)?;
+    attach_session(&session)
+}
+
+fn attach_session(session: &SessionRecord) -> Result<i32> {
     crate::shell::exec_into_container(&session.docker_name, &[])
 }
 
 pub fn exec(id: &str, command: &[OsString]) -> Result<i32> {
     let session = find(id)?;
+    exec_session(&session, command)
+}
+
+pub(crate) fn exec_for_legacy(id: &str, command: &[OsString]) -> Result<i32> {
+    let session = find_for_legacy(id)?;
+    exec_session(&session, command)
+}
+
+fn exec_session(session: &SessionRecord, command: &[OsString]) -> Result<i32> {
     crate::shell::exec_into_container(&session.docker_name, command)
 }
 
 pub fn open(id: &str, editor: crate::cli::OpenEditor) -> Result<()> {
     let session = find(id)?;
-    let uri = attached_container_uri(&session);
+    open_session(id, &session, editor)
+}
+
+pub(crate) fn open_for_legacy(
+    id: &str,
+    editor: crate::cli::OpenEditor,
+) -> Result<()> {
+    let session = find_for_legacy(id)?;
+    open_session(id, &session, editor)
+}
+
+fn open_session(
+    id: &str,
+    session: &SessionRecord,
+    editor: crate::cli::OpenEditor,
+) -> Result<()> {
+    let uri = attached_container_uri(session);
     let display = editor.display();
     let resolved = which::which(editor.binary()).with_context(|| {
         format!("editor `{display}` was not found on PATH — install it or provide a PATH wrapper")
@@ -323,6 +400,7 @@ pub fn open(id: &str, editor: crate::cli::OpenEditor) -> Result<()> {
     Ok(())
 }
 
+
 fn attached_container_uri(session: &SessionRecord) -> String {
     let mount_target = session.mount_target.as_deref().unwrap_or("/workspace");
     let hex_id = hex_encode(session.container_id.as_bytes());
@@ -333,14 +411,15 @@ fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn require_stop_config_path(path: Option<std::path::PathBuf>) -> Result<std::path::PathBuf> {
+    path.context("no harness-hat config available; is the daemon running?")
+}
+
 pub fn stop(id: &str) -> Result<()> {
     let session = find(id)?;
-    let config_path = crate::manager::default_home_config_path()?
-        .exists()
-        .then(crate::manager::default_home_config_path)
-        .transpose()?
-        .or(crate::manager::resolve_or_prompt_config_path(None)?)
-        .context("no harness-hat config available; is the daemon running?")?;
+    let config_path = require_stop_config_path(
+        crate::manager::discover_default_config_path(),
+    )?;
     let config = crate::config::load(&config_path)?;
     let connection = ControlConnection::from_config(&config)?;
     let client = reqwest::blocking::Client::builder()
@@ -366,10 +445,12 @@ pub fn stop(id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        SessionRecord, SessionView, SessionsPayload, compare_ids, format_inspect, format_list,
-        normalize_id, parse_inspect_output, parse_running_sessions,
+        SessionRecord, SessionView, SessionsPayload, compare_ids, docker_ps_args, format_inspect,
+        format_legacy_list, format_list, legacy_not_found_error, normalize_id,
+        parse_inspect_output, parse_running_sessions, require_stop_config_path,
     };
     use crate::command_output::Envelope;
+    use std::path::PathBuf;
 
     fn record(id: &str) -> SessionRecord {
         SessionRecord {
@@ -516,5 +597,44 @@ mod tests {
         assert!(!serialized.contains("environment"));
         assert!(!serialized.contains("token"));
         assert!(!serialized.contains("HARNESS_HAT"));
+    }
+
+    #[test]
+    fn canonical_discovery_requests_full_container_ids() {
+        let args = docker_ps_args();
+        assert!(args.iter().any(|arg| arg == "--no-trunc"));
+    }
+
+    #[test]
+    fn legacy_list_keeps_docker_short_container_display() {
+        let mut session = record("42");
+        session.container_id = "0123456789abcdef0123456789abcdef".to_string();
+        let text = format_legacy_list(&[session]);
+        assert!(text.contains("0123456789ab"));
+        assert!(!text.contains("0123456789abcdef"));
+    }
+
+    #[test]
+    fn stop_config_lookup_is_cwd_first_and_noninteractive() {
+        let cwd = PathBuf::from("/tmp/project/harness-hat.toml");
+        assert_eq!(
+            require_stop_config_path(Some(cwd.clone())).expect("cwd config should resolve"),
+            cwd
+        );
+        let error = require_stop_config_path(None).expect_err("missing config should error");
+        assert_eq!(
+            error.to_string(),
+            "no harness-hat config available; is the daemon running?"
+        );
+    }
+
+    #[test]
+    fn legacy_missing_id_diagnostic_keeps_list_suggestion_and_manager_hint() {
+        let error = legacy_not_found_error("42");
+        assert_eq!(
+            error.to_string(),
+            "no running session with id '42'. Run `hat sh` to list sessions. \
+             (Sessions only exist while the manager is running — is it still open?)"
+        );
     }
 }

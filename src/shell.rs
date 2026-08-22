@@ -55,7 +55,7 @@ pub fn run(id: Option<String>, kill: bool, args: Vec<OsString>) -> Result<i32> {
 /// The editor is an executable name, not a shell command. It must resolve on
 /// PATH and is invoked with exactly `--folder-uri <URI>`.
 pub fn open(id: &str, editor: crate::cli::OpenEditor) -> Result<()> {
-    crate::session::open(id, editor)
+    crate::session::open_for_legacy(id, editor)
 }
 
 #[cfg(test)]
@@ -127,9 +127,9 @@ fn normalize_id(id: &str) -> String {
 
 fn attach(id: &str, extra_args: &[OsString]) -> Result<i32> {
     if extra_args.is_empty() {
-        crate::session::attach(id)
+        crate::session::attach_for_legacy(id)
     } else {
-        crate::session::exec(id, extra_args)
+        crate::session::exec_for_legacy(id, extra_args)
     }
 }
 
@@ -206,22 +206,7 @@ fn terminate(id: &str) -> Result<()> {
 }
 
 fn session_for_id(id: &str) -> Result<Session> {
-    let wanted = normalize_id(id);
-    match crate::session::find(id) {
-        Ok(session) => Ok(session_from_record(session)),
-        Err(error)
-            if error
-                .downcast_ref::<crate::session::SessionNotFound>()
-                .is_some() =>
-        {
-            bail!(
-                "no running session with id '{wanted}'. Run `{} sh` to list sessions. \
-                 (Sessions only exist while the manager is running — is it still open?)",
-                crate::cli::COMMAND_NAME
-            )
-        }
-        Err(error) => Err(error),
-    }
+    crate::session::find_for_legacy(id).map(session_from_record)
 }
 
 /// Run `docker exec` against a container with optional trailing argv (or
@@ -433,7 +418,7 @@ fn list() -> Result<()> {
         return Ok(());
     }
 
-    println!("{}", crate::session::format_list(&sessions));
+    println!("{}", crate::session::format_legacy_list(&sessions));
     println!(
         "\nAttach with: {} sh <ID>\nStop with: {} sh <ID> --kill",
         crate::cli::COMMAND_NAME,

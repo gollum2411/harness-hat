@@ -355,14 +355,41 @@ pub(crate) fn materialize_container_def(
 }
 
 /// Merge preconfigured container profiles with workspace-local `.dockerfile`
-/// templates found under the workspace root.
-///
-/// Local templates are always appended after configured templates so picker and
-/// launch flows can treat workspace-local entries as optional extras.
+/// templates found under the workspace root. Runtime callers retain the
+/// historical keyring-state setup behavior.
 pub(crate) fn resolve_workspace_container_templates(
     workspace_path: &Path,
     defaults: &crate::config::ContainerDefaults,
     configured: &[crate::config::ContainerDef],
+) -> Result<Vec<crate::config::ContainerDef>> {
+    resolve_workspace_container_templates_with_state(
+        workspace_path,
+        defaults,
+        configured,
+        true,
+    )
+}
+
+/// Resolve workspace-local templates without creating or chmod'ing persistent
+/// container session state. Used by read-only config validation.
+pub(crate) fn resolve_workspace_container_templates_read_only(
+    workspace_path: &Path,
+    defaults: &crate::config::ContainerDefaults,
+    configured: &[crate::config::ContainerDef],
+) -> Result<Vec<crate::config::ContainerDef>> {
+    resolve_workspace_container_templates_with_state(
+        workspace_path,
+        defaults,
+        configured,
+        false,
+    )
+}
+
+fn resolve_workspace_container_templates_with_state(
+    workspace_path: &Path,
+    defaults: &crate::config::ContainerDefaults,
+    configured: &[crate::config::ContainerDef],
+    create_state_dir: bool,
 ) -> Result<Vec<crate::config::ContainerDef>> {
     let mut out = configured.to_vec();
     let mut seen_names = out
@@ -375,7 +402,7 @@ pub(crate) fn resolve_workspace_container_templates(
         return Ok(out);
     }
 
-    let session_state_mounts = shared_session_state_mounts(true)?;
+    let session_state_mounts = shared_session_state_mounts(create_state_dir)?;
     for dockerfile in local_dockerfiles {
         let raw_name = local_template_name(workspace_path, &dockerfile);
         let name = dedupe_template_name(raw_name, &mut seen_names);

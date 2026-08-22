@@ -74,13 +74,32 @@ fn template_error(code: &'static str, message: impl Into<String>) -> anyhow::Err
 /// Resolve the canonical template catalog. Without a workspace this contains
 /// only configured profiles. With a workspace it delegates all precedence,
 /// local discovery, and naming behavior to the config resolver used by launch.
-pub fn catalog(
+pub fn catalog(config: &Config, workspace: Option<&WorkspaceConfig>) -> Result<Vec<TemplateRecord>> {
+    catalog_with_state(config, workspace, true)
+}
+
+/// Resolve a template catalog without creating or changing persistent session
+/// state. Config validation uses this variant for workspace-local Dockerfiles.
+pub fn catalog_read_only(
     config: &Config,
     workspace: Option<&WorkspaceConfig>,
 ) -> Result<Vec<TemplateRecord>> {
+    catalog_with_state(config, workspace, false)
+}
+
+fn catalog_with_state(
+    config: &Config,
+    workspace: Option<&WorkspaceConfig>,
+    create_state_dir: bool,
+) -> Result<Vec<TemplateRecord>> {
     let configured_count = config.containers.len();
     let containers = match workspace {
-        Some(workspace) => crate::config::resolve_workspace_container_templates(
+        Some(workspace) if create_state_dir => crate::config::resolve_workspace_container_templates(
+            &workspace.canonical_path,
+            &config.defaults.containers,
+            &config.containers,
+        )?,
+        Some(workspace) => crate::config::resolve_workspace_container_templates_read_only(
             &workspace.canonical_path,
             &config.defaults.containers,
             &config.containers,

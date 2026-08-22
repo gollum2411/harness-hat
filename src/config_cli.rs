@@ -80,7 +80,7 @@ fn validate_references(path: &Path, config: &Config) -> Result<ValidationView> {
             config.manager.global_rules_file.display()
         )
     })?;
-    let global_catalog = crate::templates::catalog(config, None)?;
+    let global_catalog = crate::templates::catalog_read_only(config, None)?;
     verify_template_reference(
         "global rules",
         global_rules.template.as_deref(),
@@ -99,7 +99,7 @@ fn validate_references(path: &Path, config: &Config) -> Result<ValidationView> {
         })?;
         rules_files_checked += 1;
 
-        let catalog = crate::templates::catalog(config, Some(workspace))?;
+        let catalog = crate::templates::catalog_read_only(config, Some(workspace))?;
         verify_template_reference(
             &format!("workspace '{}' configuration", workspace.name),
             workspace.template.as_deref(),
@@ -259,6 +259,51 @@ mod tests {
         .expect("workspace config");
         assert!(validate_path(&path).is_err());
     }
+
+    #[test]
+    fn workspace_local_dockerfile_validation_does_not_create_keyring_state() {
+        let (temp, path) = temp_config();
+        let workspace = temp.path().join("workspace");
+        let home = temp.path().join("home");
+        std::fs::create_dir(&workspace).expect("workspace");
+        std::fs::create_dir(&home).expect("home");
+        std::fs::write(
+            workspace.join("local.dockerfile"),
+            "FROM harness-hat-base:local\n",
+        )
+        .expect("local Dockerfile");
+        let raw = std::fs::read_to_string(&path).expect("config");
+        std::fs::write(
+            &path,
+            format!(
+                "{raw}\n[[workspaces]]\nname = \"demo\"\ncanonical_path = {:?}\n",
+                workspace
+            ),
+        )
+        .expect("workspace config");
+
+        let _guard = crate::TEST_ENV_LOCK.lock().expect("test env lock");
+        let original_home = std::env::var_os("HOME");
+        let original_xdg = std::env::var_os("XDG_DATA_HOME");
+        unsafe {
+            std::env::set_var("HOME", &home);
+            std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
+        }
+        let state_dir = home.join(".local/share/harness-hat/container-keyrings");
+        assert!(!state_dir.exists());
+        let result = validate_path(&path);
+        assert!(result.is_ok(), "validation failed: {result:?}");
+        assert!(!state_dir.exists());
+        match original_home {
+            Some(value) => unsafe { std::env::set_var("HOME", value) },
+            None => unsafe { std::env::remove_var("HOME") },
+        }
+        match original_xdg {
+            Some(value) => unsafe { std::env::set_var("XDG_DATA_HOME", value) },
+            None => unsafe { std::env::remove_var("XDG_DATA_HOME") },
+        }
+    }
+
 
     #[test]
     fn remembered_template_must_exist_in_workspace_catalog() {

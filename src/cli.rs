@@ -61,6 +61,12 @@ pub enum Command {
         #[command(subcommand)]
         command: SessionCommand,
     },
+    /// Manage canonical workspace registrations without invoking the legacy cwd launcher.
+    Workspaces {
+        #[command(subcommand)]
+        command: WorkspacesCommand,
+    },
+
     /// Attach to (or start) a session for the current working directory.
     ///
     /// If the cwd is inside a configured workspace and a session is already
@@ -173,6 +179,40 @@ pub enum SessionCommand {
         workspace: String,
         #[arg(long, value_name = "NAME")]
         template: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum WorkspacesCommand {
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    Inspect {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Add {
+        #[arg(value_name = "PATH")]
+        path: PathBuf,
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        #[arg(long, value_name = "NAME")]
+        template: Option<String>,
+    },
+    Update {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[arg(long, value_name = "NAME", required = true)]
+        template: String,
+    },
+    Remove {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[arg(long)]
+        stop_sessions: bool,
     },
 }
 
@@ -544,6 +584,110 @@ mod tests {
     #[test]
     fn workspaces_plural_is_not_a_canonical_alias() {
         assert!(super::CliOptions::try_parse_from(argv(&["hat", "workspaces"])).is_err());
+    }
+    #[test]
+    fn workspaces_list_parses_json_flag() {
+        let cli = parse_from(argv(&["hat", "workspaces", "list", "--json"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Workspaces {
+                command: super::WorkspacesCommand::List { json: true }
+            })
+        ));
+    }
+
+    #[test]
+    fn workspaces_inspect_parses_name_and_json_flag() {
+        let cli = parse_from(argv(&["hat", "workspaces", "inspect", "api", "--json"]))
+            .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Workspaces {
+                command: super::WorkspacesCommand::Inspect { name, json: true }
+            }) if name == "api"
+        ));
+    }
+
+    #[test]
+    fn workspaces_add_parses_path_name_and_template() {
+        let cli = parse_from(argv(&[
+            "hat",
+            "workspaces",
+            "add",
+            ".",
+            "--name",
+            "api",
+            "--template",
+            "rust",
+        ]))
+        .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Workspaces {
+                command: super::WorkspacesCommand::Add { path, name, template }
+            }) if path == PathBuf::from(".")
+                && name.as_deref() == Some("api")
+                && template.as_deref() == Some("rust")
+        ));
+    }
+
+    #[test]
+    fn workspaces_update_requires_template() {
+        let cli = parse_from(argv(&[
+            "hat",
+            "workspaces",
+            "update",
+            "api",
+            "--template",
+            "python",
+        ]))
+        .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Workspaces {
+                command: super::WorkspacesCommand::Update { name, template }
+            }) if name == "api" && template == "python"
+        ));
+        assert!(parse_from(argv(&["hat", "workspaces", "update", "api"])).is_err());
+    }
+
+    #[test]
+    fn workspaces_remove_parses_stop_sessions_flag() {
+        let cli = parse_from(argv(&[
+            "hat",
+            "workspaces",
+            "remove",
+            "api",
+            "--stop-sessions",
+        ]))
+        .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Workspaces {
+                command: super::WorkspacesCommand::Remove {
+                    name,
+                    stop_sessions: true
+                }
+            }) if name == "api"
+        ));
+    }
+
+    #[test]
+    fn singular_workspace_actions_remain_legacy_trailing_commands() {
+        for args in [
+            vec!["hat", "workspace", "list"],
+            vec!["hat", "workspace", "inspect"],
+            vec!["hat", "workspace", "remove", "api"],
+        ] {
+            let cli = parse_from(argv(&args)).expect("parse legacy command");
+            let Some(Command::Workspace { args: trailing, .. }) = cli.command else {
+                panic!("expected legacy workspace command");
+            };
+            assert_eq!(
+                trailing,
+                args[2..].iter().map(|arg| OsString::from(arg)).collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]

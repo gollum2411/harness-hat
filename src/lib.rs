@@ -39,6 +39,7 @@ pub mod state;
 pub mod telemetry;
 pub mod tui;
 pub mod workspace;
+pub mod workspaces;
 
 #[cfg(test)]
 pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -123,6 +123,26 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Some(Command::Workspaces { command }) => {
+            let json = matches!(
+                &command,
+                harness_hat::cli::WorkspacesCommand::List { json: true }
+                    | harness_hat::cli::WorkspacesCommand::Inspect { json: true, .. }
+            );
+            let result = tokio::task::spawn_blocking(move || {
+                harness_hat::workspaces::run(command)
+            })
+            .await
+            .context("workspaces task panicked")?;
+            match result {
+                Ok(code) => std::process::exit(code),
+                Err(error) => {
+                    let command_error = workspaces_command_error(&error);
+                    harness_hat::command_output::print_error(&command_error, json);
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(Command::Workspace {
             list,
             template,
@@ -240,6 +260,15 @@ fn session_command_error(error: &anyhow::Error) -> harness_hat::command_output::
             "not_found",
             format!("session {} is not running", not_found.id),
         );
+    }
+    harness_hat::command_output::CommandError::new("operation_failed", error.to_string())
+}
+
+fn workspaces_command_error(
+    error: &anyhow::Error,
+) -> harness_hat::command_output::CommandError {
+    if let Some(error) = error.downcast_ref::<harness_hat::workspaces::WorkspaceError>() {
+        return harness_hat::command_output::CommandError::new(error.code, error.message.clone());
     }
     harness_hat::command_output::CommandError::new("operation_failed", error.to_string())
 }

@@ -202,7 +202,7 @@ pub fn remove_workspace_block(config_path: &Path, workspace_name: &str) -> Resul
     }
 
     if removed {
-        std::fs::write(config_path, doc.to_string())
+        crate::config::atomic_write_with_lock(config_path, doc.to_string().as_bytes())
             .with_context(|| format!("writing config: {}", config_path.display()))?;
     }
     Ok(removed)

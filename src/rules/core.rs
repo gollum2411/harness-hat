@@ -824,6 +824,35 @@ fn validate_rules_version(version: u32, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Set the top-level workspace template while preserving every other rules key.
+///
+/// The document is parsed with `toml_edit` so comments and unrelated sections
+/// survive the update. Both creation and replacement use the same locked,
+/// atomic write path as the rest of the configuration mutation code.
+pub fn set_workspace_template(path: &Path, template: &str) -> Result<()> {
+    anyhow::ensure!(
+        !template.trim().is_empty(),
+        "workspace template must not be empty"
+    );
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating directory for {}", path.display()))?;
+    }
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(error).with_context(|| format!("reading rules: {}", path.display()));
+        }
+    };
+    let mut document = raw
+        .parse::<toml_edit::DocumentMut>()
+        .with_context(|| format!("parsing rules document: {}", path.display()))?;
+    document["template"] = toml_edit::value(template.to_string());
+    crate::config::atomic_write_with_lock(path, document.to_string().as_bytes())
+        .with_context(|| format!("writing workspace template to {}", path.display()))
+}
+
 /// Write rules to a file with the standard comment header.
 pub fn write_rules_file(path: &Path, rules: &ProjectRules) -> Result<()> {
     if let Some(parent) = path.parent() {

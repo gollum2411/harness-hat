@@ -1,9 +1,34 @@
 use super::{
     ComposedRules, NetworkPolicy, NetworkRules, ProjectRules, append_hostdo_auto_approval,
-    host_matches, hostdo_invokes_hat, load,
+    host_matches, hostdo_invokes_hat, load, set_workspace_template,
 };
 use super::{HostdoCommand, HostdoRules};
 
+#[test]
+fn set_workspace_template_preserves_existing_rules_and_sets_only_top_level_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("harness-rules.toml");
+    let before = "version = 1\ntemplate = \"rust\"\nmirror_cwd = true\n\n[network]\nallowlist = [\"domain=example.com\"]\n";
+    std::fs::write(&path, before).expect("write rules");
+
+    set_workspace_template(&path, "python").expect("set template");
+
+    let rendered = std::fs::read_to_string(&path).expect("read rules");
+    assert!(rendered.contains("template = \"python\""));
+    assert!(rendered.contains("mirror_cwd = true"));
+    assert!(rendered.contains("domain=example.com"));
+}
+
+
+#[test]
+fn set_workspace_template_creates_missing_rules_document() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("nested").join("harness-rules.toml");
+
+    set_workspace_template(&path, "rust").expect("set template");
+
+    assert_eq!(load(&path).expect("load rules").template.as_deref(), Some("rust"));
+}
 #[test]
 fn load_parses_network_rules_only() {
     let dir = tempfile::tempdir().expect("tempdir");

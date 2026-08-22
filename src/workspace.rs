@@ -515,19 +515,6 @@ fn workspace_rules_path(workspace_path: &Path) -> PathBuf {
     workspace_path.join("harness-rules.toml")
 }
 
-fn save_workspace_template(rules_path: &Path, template: &str) -> Result<()> {
-    if !rules_path.exists() {
-        let mut rules = crate::rules::ProjectRules::default();
-        rules.template = Some(template.to_string());
-        return crate::rules::write_rules_file(rules_path, &rules);
-    }
-
-    let raw = std::fs::read_to_string(rules_path)?;
-    let mut doc = raw.parse::<toml_edit::DocumentMut>()?;
-    doc["template"] = toml_edit::value(template);
-    crate::config::atomic_write_with_lock(rules_path, doc.to_string().as_bytes())?;
-    Ok(())
-}
 
 #[cfg(test)]
 fn resolve_registered_template(
@@ -582,7 +569,7 @@ fn resolve_template_for_workspace(
         && workspace.template.is_none()
         && remembered != Some(selected.as_str())
     {
-        save_workspace_template(&rules_path, &selected)?;
+        crate::rules::set_workspace_template(&rules_path, &selected)?;
     }
     Ok(selected)
 }
@@ -1098,7 +1085,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rules_path = workspace_rules_path(dir.path());
 
-        save_workspace_template(&rules_path, "rust").unwrap();
+        crate::rules::set_workspace_template(&rules_path, "rust").unwrap();
 
         assert_eq!(
             crate::rules::load(&rules_path).unwrap().template.as_deref(),
@@ -1109,7 +1096,7 @@ mod tests {
     #[test]
     fn workspace_list_reads_template_from_workspace_rules() {
         let dir = tempfile::tempdir().unwrap();
-        save_workspace_template(&workspace_rules_path(dir.path()), "python").unwrap();
+        crate::rules::set_workspace_template(&workspace_rules_path(dir.path()), "python").unwrap();
         let mut config = Config::default();
         config.workspaces = vec![WorkspaceConfig {
             name: "api".to_string(),
@@ -1152,7 +1139,7 @@ mod tests {
         configured.template = Some("python".to_string());
         let config_path = test_config_file(dir.path(), configured);
         let rules_path = workspace_rules_path(&workspace_path);
-        save_workspace_template(&rules_path, "rust").unwrap();
+        crate::rules::set_workspace_template(&rules_path, "rust").unwrap();
 
         let selected = resolve_registered_template(
             &config_path,

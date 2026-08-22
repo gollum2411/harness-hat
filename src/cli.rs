@@ -143,6 +143,11 @@ pub enum Command {
         #[command(subcommand)]
         command: ApprovalCommand,
     },
+    /// Manage the installed Harness Hat background daemon.
+    Daemon {
+        #[command(subcommand)]
+        command: DaemonCommand,
+    },
     /// Remove the per-user Harness Hat background agent.
     Uninstall,
     /// Internal: pop a native system dialog and print the result to stdout.
@@ -224,6 +229,20 @@ pub enum WorkspacesCommand {
         #[arg(long)]
         stop_sessions: bool,
     },
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum DaemonCommand {
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    Install {
+        #[arg(long)]
+        headless: bool,
+    },
+    Uninstall,
+    Reload,
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -480,7 +499,7 @@ fn parse_editor(value: &OsString) -> Result<OpenEditor> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ApprovalCommand, Command, DialogCommand, SessionCommand, TemplateCommand, parse_from};
+    use super::{ApprovalCommand, Command, DaemonCommand, DialogCommand, SessionCommand, TemplateCommand, parse_from};
     use std::ffi::{OsStr, OsString};
     use clap::Parser;
     use std::path::PathBuf;
@@ -846,6 +865,49 @@ mod tests {
         assert!(matches!(
             parse_from(argv(&["hat", "restart"])).unwrap().command,
             Some(Command::Restart)
+        ));
+    }
+    #[test]
+    fn daemon_status_parses_json_flag() {
+        let cli = parse_from(argv(&["hat", "daemon", "status", "--json"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Daemon {
+                command: DaemonCommand::Status { json: true }
+            })
+        ));
+    }
+
+    #[test]
+    fn daemon_install_parses_headless_flag() {
+        let cli = parse_from(argv(&["hat", "daemon", "install", "--headless"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Daemon {
+                command: DaemonCommand::Install { headless: true }
+            })
+        ));
+    }
+
+    #[test]
+    fn daemon_uninstall_parses_without_options() {
+        let cli = parse_from(argv(&["hat", "daemon", "uninstall"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Daemon {
+                command: DaemonCommand::Uninstall
+            })
+        ));
+    }
+
+    #[test]
+    fn daemon_reload_parses_without_restart_alias() {
+        let cli = parse_from(argv(&["hat", "daemon", "reload"])).expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Daemon {
+                command: DaemonCommand::Reload
+            })
         ));
     }
 

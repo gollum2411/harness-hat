@@ -378,42 +378,7 @@ pub fn restart() -> Result<()> {
             )
         })?;
     let config = crate::config::load(&config_path)?;
-    let connection = ControlConnection::from_config(&config)
-        .with_context(|| "could not read manager token â€” is the daemon running?")?;
-    let control_url = connection.url("/").trim_end_matches('/').to_string();
-    probe_manager(&connection).with_context(|| {
-        format!(
-            "daemon is not reachable at {control_url}; start it with `{}`",
-            crate::cli::COMMAND_NAME
-        )
-    })?;
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .context("building http client")?;
-    let response = connection
-        .authorize(client.post(connection.url("/daemon/restart")))
-        .send()
-        .context("posting /daemon/restart")?;
-    let status = response.status();
-    if !status.is_success() {
-        let body = response
-            .bytes()
-            .context("reading daemon refresh response")?;
-        if let Ok(error) = serde_json::from_slice::<LaunchError>(&body) {
-            bail!("daemon refresh failed ({status}): {}", error.reason);
-        }
-        bail!(
-            "daemon refresh failed ({status}): {}",
-            String::from_utf8_lossy(&body).trim()
-        );
-    }
-    #[derive(Deserialize)]
-    struct RestartResponse {
-        message: String,
-    }
-    let response: RestartResponse =
-        decode_json(response).context("parsing daemon refresh response")?;
+    let response = crate::daemon_client::reload_config(&config)?;
     println!("{}", response.message);
     Ok(())
 }

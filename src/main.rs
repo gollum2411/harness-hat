@@ -192,6 +192,25 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        Some(Command::Daemon { command }) => {
+            let json = matches!(
+                &command,
+                harness_hat::cli::DaemonCommand::Status { json: true }
+            );
+            let result = tokio::task::spawn_blocking(move || {
+                harness_hat::daemon_client::run(command)
+            })
+            .await
+            .context("daemon task panicked")?;
+            match result {
+                Ok(code) => std::process::exit(code),
+                Err(error) => {
+                    let command_error = daemon_command_error(&error);
+                    harness_hat::command_output::print_error(&command_error, json);
+                    std::process::exit(1);
+                }
+            }
+        }
         Some(Command::Restart) => {
             tokio::task::spawn_blocking(harness_hat::workspace::restart)
                 .await
@@ -317,6 +336,12 @@ fn workspaces_command_error(
     if let Some(error) = error.downcast_ref::<harness_hat::workspaces::WorkspaceError>() {
         return harness_hat::command_output::CommandError::new(error.code, error.message.clone());
     }
+    harness_hat::command_output::CommandError::new("operation_failed", error.to_string())
+}
+
+fn daemon_command_error(
+    error: &anyhow::Error,
+) -> harness_hat::command_output::CommandError {
     harness_hat::command_output::CommandError::new("operation_failed", error.to_string())
 }
 

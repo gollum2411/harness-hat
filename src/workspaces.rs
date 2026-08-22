@@ -1,12 +1,7 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::Serialize;
-use std::net::IpAddr;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
 use crate::command_output::Envelope;
 use crate::config::{Config, WorkspaceConfig};
-use crate::control_client::{ControlConnection, decode_json};
 use crate::session::SessionRecord;
 
 /// A stable, read-only description of one registered workspace.
@@ -222,7 +217,7 @@ fn resolve_template(config: &Config, workspace_path: &Path, requested: &str) -> 
 }
 
 fn reload_after_mutation(config: &Config) -> Result<()> {
-    let _ = reload_active_daemon(config)?;
+    let _ = crate::daemon_client::reload_if_reachable(config)?;
     Ok(())
 }
 
@@ -460,53 +455,6 @@ pub fn remove(config_path: &Path, name: &str, stop_sessions: bool) -> Result<()>
         return Err(workspace_error("operation_failed", message));
     }
     Ok(())
-}
-fn control_url(config: &Config, path: &str) -> String {
-    let host = &config.defaults.control.server_host;
-    let host = if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv6())
-        || (host.contains(':') && !(host.starts_with('[') && host.ends_with(']')))
-    {
-        format!("[{host}]")
-    } else {
-        host.to_string()
-    };
-    format!("http://{host}:{}{}", config.defaults.control.server_port, path)
-}
-
-/// Refresh a reachable daemon after a config mutation while preserving live sessions.
-///
-/// A connection failure from `/healthz` is deliberately treated as no manager
-/// being active. Once an HTTP responder is reachable, however, refresh is
-/// authenticated and its success is required.
-pub fn reload_active_daemon(config: &Config) -> Result<bool> {
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(2))
-        .timeout(Duration::from_secs(2))
-        .build()
-        .context("building daemon refresh client")?;
-    let health_url = control_url(config, "/healthz");
-    let health = match client.get(&health_url).send() {
-        Ok(response) => response,
-        Err(_) => return Ok(false),
-    };
-    drop(health);
-
-    let connection = ControlConnection::from_config(config)
-        .context("daemon responded to /healthz but its authentication token is unavailable")?;
-    let response = connection
-        .authorize(client.post(connection.url("/daemon/restart")))
-        .send()
-        .context("posting authenticated daemon refresh")?;
-    #[derive(serde::Deserialize)]
-    struct RefreshResponse {
-        ok: bool,
-    }
-    let refreshed: RefreshResponse =
-        decode_json(response).context("decoding daemon refresh response")?;
-    if !refreshed.ok {
-        bail!("daemon refresh response did not confirm success");
-    }
-    Ok(true)
 }
 
 fn option_text(value: Option<&str>) -> &str {

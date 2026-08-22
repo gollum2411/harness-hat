@@ -18,6 +18,91 @@ const SYSTEMD_UNIT: &str = "harness-hat.service";
 #[cfg(target_os = "windows")]
 const WINDOWS_TASK: &str = "Harness Hat";
 
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct InstallationStatus {
+    pub installed: bool,
+    pub mode: Option<String>,
+}
+
+/// Inspect the per-user service definition without changing service state.
+pub fn status() -> Result<InstallationStatus> {
+    #[cfg(target_os = "macos")]
+    {
+        return installation_status_from_definition(&launch_agent_path()?, parse_launchd_plist_mode);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return installation_status_from_definition(&systemd_unit_path()?, parse_systemd_unit_mode);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut command = Command::new("schtasks");
+        crate::process_util::hide_console_window(&mut command);
+        let output = command
+            .args(["/Query", "/TN", WINDOWS_TASK])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .context("querying Harness Hat scheduled task")?;
+        return Ok(windows_task_status_from_exit(output.status.code()));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        bail!("service status supports macOS, Linux with systemd, and Windows only");
+    }
+}
+
+fn installation_status_from_definition<F>(path: &Path, parse_mode: F) -> Result<InstallationStatus>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    match std::fs::read_to_string(path) {
+        Ok(contents) => Ok(InstallationStatus {
+            installed: true,
+            mode: parse_mode(&contents),
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(InstallationStatus {
+            installed: false,
+            mode: None,
+        }),
+        Err(error) => Err(error).with_context(|| format!("reading service definition {}", path.display())),
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_systemd_unit_mode(contents: &str) -> Option<String> {
+    let exec_start = contents
+        .lines()
+        .find(|line| line.trim_start().starts_with("ExecStart="))?;
+    if exec_start.split_whitespace().any(|arg| arg == "--headless") {
+        Some("headless".to_string())
+    } else {
+        Some("desktop".to_string())
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_launchd_plist_mode(contents: &str) -> Option<String> {
+    (contents.contains(&format!("<string>{LABEL}</string>"))
+        && contents.contains("<key>ProgramArguments</key>"))
+        .then(|| "desktop".to_string())
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_task_status_from_exit(exit_code: Option<i32>) -> InstallationStatus {
+    if exit_code == Some(0) {
+        InstallationStatus {
+            installed: true,
+            mode: Some("desktop".to_string()),
+        }
+    } else {
+        InstallationStatus {
+            installed: false,
+            mode: None,
+        }
+    }
+}
 pub fn install(explicit_config: Option<PathBuf>, headless: bool) -> Result<()> {
     ensure_normal_user()?;
     if headless && !cfg!(target_os = "linux") {
@@ -487,5 +572,53 @@ mod tests {
         assert!(ensure_default_config(&config_path).unwrap());
         assert!(config_path.is_file());
         assert!(!ensure_default_config(&config_path).unwrap());
+    }
+    #[test]
+    fn systemd_definition_distinguishes_desktop_and_headless_modes() {
+        let desktop = "[Service]\nExecStart=\"/usr/bin/hat-daemon\" --config /tmp/hat.toml\n";
+        let headless = "[Service]\nExecStart=\"/usr/bin/hat-daemon\" --config /tmp/hat.toml --headless\n";
+        assert_eq!(parse_systemd_unit_mode(desktop), Some("desktop".to_string()));
+        assert_eq!(parse_systemd_unit_mode(headless), Some("headless".to_string()));
+    }
+
+    #[test]
+    fn launchd_definition_reports_desktop_mode() {
+        let plist = "<key>Label</key><string>com.harness-hat.manager</string><key>RunAtLoad</key><true/>";
+        assert_eq!(parse_launchd_plist_mode(plist), Some("desktop".to_string()));
+    }
+
+    #[test]
+    fn missing_service_definition_reports_uninstalled() {
+        let root = tempfile::tempdir().expect("temp root");
+        let status = installation_status_from_definition(
+            &root.path().join("missing.service"),
+            parse_systemd_unit_mode,
+        )
+        .expect("missing definition status");
+        assert_eq!(
+            status,
+            InstallationStatus {
+                installed: false,
+                mode: None,
+            }
+        );
+    }
+
+    #[test]
+    fn scheduled_task_exit_status_distinguishes_success_and_not_found() {
+        assert_eq!(
+            windows_task_status_from_exit(Some(0)),
+            InstallationStatus {
+                installed: true,
+                mode: Some("desktop".to_string()),
+            }
+        );
+        assert_eq!(
+            windows_task_status_from_exit(Some(1)),
+            InstallationStatus {
+                installed: false,
+                mode: None,
+            }
+        );
     }
 }

@@ -108,6 +108,12 @@ async fn run_inner(config_path: PathBuf, service_mode: bool, headless_mode: bool
         tui_tx,
         tui_events: tui_events.clone(),
         docker_status: docker_status.clone(),
+        runtime_info: crate::server::DaemonRuntimeInfo {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            service_mode,
+            headless_mode,
+            config_path: config_path.clone(),
+        },
     };
     let control_listener = tokio::net::TcpListener::bind(&control_addr)
         .await

@@ -549,6 +549,19 @@ impl SessionRegistry {
             identity.workspace_name == workspace_name && identity.container_id == container_id
         })
     }
+
+    pub fn len(&self) -> usize {
+        let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        map.len()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DaemonRuntimeInfo {
+    pub version: String,
+    pub service_mode: bool,
+    pub headless_mode: bool,
+    pub config_path: PathBuf,
 }
 
 /// Shared server state for container lifecycle requests.
@@ -570,7 +583,9 @@ pub struct ServerState {
     pub tui_tx: mpsc::Sender<TuiFrameItem>,
     pub tui_events: TuiEventBroker,
     pub docker_status: crate::container::DockerStatus,
+    pub runtime_info: DaemonRuntimeInfo,
 }
+
 
 /// A frame request from the foreground `hat` terminal. The daemon owns the
 /// real App; the client only supplies terminal input and displays its frames.
@@ -649,10 +664,21 @@ pub struct DaemonRestartItem {
     pub response_tx: oneshot::Sender<std::result::Result<(), String>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct DaemonRestartResponse {
     pub ok: bool,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DaemonStatusResponse {
+    pub version: String,
+    pub service_mode: bool,
+    pub headless_mode: bool,
+    pub config_path: String,
+    pub docker_available: bool,
+    pub docker_reason: Option<String>,
+    pub active_sessions: usize,
 }
 
 /// Body accepted by `POST /workspace/launch`.
@@ -757,6 +783,7 @@ pub async fn run_with_listener(
         .route("/sessions/stop", post(host_session_stop_handler))
         .route("/workspace/launch", post(workspace_launch_handler))
         .route("/daemon/restart", post(daemon_restart_handler))
+        .route("/daemon/status", get(daemon_status_handler))
         .route("/approvals", get(approvals_list_handler))
         .route("/approvals/{id}", post(approval_action_handler))
         .route("/tui/frame", post(tui_frame_handler))
@@ -864,6 +891,28 @@ fn manager_unavailable_response() -> Response {
         }),
     )
         .into_response()
+}
+
+/// Authenticated runtime status; unlike `/healthz`, this remains useful when
+/// Docker is unavailable. The payload intentionally excludes tokens and rules paths.
+async fn daemon_status_handler(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = require_bearer(&state, &headers) {
+        return response;
+    }
+    let docker_available = state.docker_status.is_available();
+    Json(DaemonStatusResponse {
+        version: state.runtime_info.version.clone(),
+        service_mode: state.runtime_info.service_mode,
+        headless_mode: state.runtime_info.headless_mode,
+        config_path: state.runtime_info.config_path.display().to_string(),
+        docker_available,
+        docker_reason: (!docker_available).then(|| state.docker_status.reason()),
+        active_sessions: state.sessions.len(),
+    })
+    .into_response()
 }
 
 /// Liveness probe used by `hat ws` to fail fast with a clear message
@@ -1549,6 +1598,12 @@ mod tests {
             tui_tx,
             tui_events: TuiEventBroker::default(),
             docker_status: crate::container::DockerStatus::new(),
+            runtime_info: DaemonRuntimeInfo {
+                version: "test-version".to_string(),
+                service_mode: false,
+                headless_mode: false,
+                config_path: PathBuf::from("/tmp/test-config.toml"),
+            },
         }
     }
 
@@ -1557,6 +1612,64 @@ mod tests {
         let state = test_server_state(SessionRegistry::default(), ExecJobRegistry::default());
         let response = healthz_handler(State(Arc::new(state))).await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+    #[tokio::test]
+    async fn daemon_status_requires_bearer_and_reports_runtime_without_secrets() {
+        let mut state = test_server_state(SessionRegistry::default(), ExecJobRegistry::default());
+        state.runtime_info = DaemonRuntimeInfo {
+            version: "0.8.7".to_string(),
+            service_mode: true,
+            headless_mode: true,
+            config_path: PathBuf::from("/tmp/harness-hat.toml"),
+        };
+        state.sessions.insert(
+            "session-token".to_string(),
+            SessionIdentity {
+                workspace_name: "api".to_string(),
+                container_id: "container".to_string(),
+                mount_target: "/workspace".to_string(),
+            },
+        );
+
+        let state = Arc::new(state);
+        let unauthorized = daemon_status_handler(State(Arc::clone(&state)), HeaderMap::new()).await;
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+        let response = daemon_status_handler(
+            State(state),
+            HeaderMap::from_iter([(
+                axum::http::header::AUTHORIZATION,
+                HeaderValue::from_static("Bearer token"),
+            )]),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .expect("status body");
+        let status: DaemonStatusResponse = serde_json::from_slice(&body).expect("status json");
+        assert_eq!(status.version, "0.8.7");
+        assert!(status.service_mode);
+        assert!(status.headless_mode);
+        assert_eq!(status.config_path, "/tmp/harness-hat.toml");
+        assert!(!status.docker_available);
+        assert!(status.docker_reason.is_some());
+        assert_eq!(status.active_sessions, 1);
+        let body = String::from_utf8(body.to_vec()).expect("utf8 status body");
+        assert!(!body.contains("session-token"));
+        assert!(!body.contains("rules"));
+    }
+
+    #[test]
+    fn session_registry_len_recovers_from_poisoned_lock() {
+        let registry = SessionRegistry::default();
+        let inner = Arc::clone(&registry.inner);
+        let join = std::thread::spawn(move || {
+            let _guard = inner.lock().expect("registry lock");
+            panic!("poison registry lock");
+        });
+        assert!(join.join().is_err());
+        assert_eq!(registry.len(), 0);
     }
 
     #[test]

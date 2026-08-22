@@ -491,16 +491,22 @@ mod tests {
     };
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+    fn temp_root() -> tempfile::TempDir {
+        tempfile::tempdir_in(std::env::current_dir().expect("current directory"))
+            .expect("temp root")
+    }
 
     fn with_temp_home<R>(home: &Path, f: impl FnOnce() -> R) -> R {
         let _guard = crate::TEST_ENV_LOCK.lock().expect("test env lock");
         let original_home = std::env::var_os("HOME");
         let original_xdg_data_home = std::env::var_os("XDG_DATA_HOME");
-        unsafe {
-            std::env::set_var("HOME", home);
-            std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
-        }
-        let result = f();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            unsafe {
+                std::env::set_var("HOME", home);
+                std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
+            }
+            f()
+        }));
         match original_home {
             Some(value) => unsafe { std::env::set_var("HOME", value) },
             None => unsafe { std::env::remove_var("HOME") },
@@ -509,7 +515,11 @@ mod tests {
             Some(value) => unsafe { std::env::set_var("XDG_DATA_HOME", value) },
             None => unsafe { std::env::remove_var("XDG_DATA_HOME") },
         }
-        result
+        drop(_guard);
+        match result {
+            Ok(result) => result,
+            Err(error) => std::panic::resume_unwind(error),
+        }
     }
 
     fn configured_template(name: &str, root: &Path) -> ContainerDef {
@@ -571,7 +581,7 @@ mod tests {
 
     #[test]
     fn catalog_without_workspace_returns_configured_profiles_only() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let config = config(root.path());
         let records = catalog(&config, None).expect("catalog");
         assert_eq!(records.len(), 1);
@@ -581,7 +591,7 @@ mod tests {
 
     #[test]
     fn catalog_workspace_appends_local_templates_in_resolver_order() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let workspace_root = root.path().join("api");
         std::fs::create_dir_all(workspace_root.join("services")).expect("workspace");
         std::fs::write(
@@ -612,7 +622,7 @@ mod tests {
 
     #[test]
     fn template_view_contains_non_secret_fields_and_redacts_values() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let config = config(root.path());
         let workspace_root = root.path().join("api");
         std::fs::create_dir_all(&workspace_root).expect("workspace");
@@ -660,7 +670,7 @@ mod tests {
 
     #[test]
     fn unknown_template_error_lists_available_names() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let config = config(root.path());
         let records = catalog(&config, None).expect("catalog");
         let error = select_templates(&records, &["python".to_string()], false)
@@ -670,7 +680,7 @@ mod tests {
 
     #[test]
     fn build_selection_deduplicates_request_order_and_supports_all() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let mut config = config(root.path());
         config
             .containers

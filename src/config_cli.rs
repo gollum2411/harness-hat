@@ -183,7 +183,10 @@ mod tests {
     use std::fs;
 
     fn temp_config() -> (tempfile::TempDir, PathBuf) {
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = tempfile::tempdir_in(
+            std::env::current_dir().expect("current directory"),
+        )
+        .expect("tempdir");
         let docker_dir = temp.path().join("docker");
         fs::create_dir(&docker_dir).expect("docker directory");
         let config = temp.path().join("harness-hat.toml");
@@ -285,15 +288,17 @@ mod tests {
         let _guard = crate::TEST_ENV_LOCK.lock().expect("test env lock");
         let original_home = std::env::var_os("HOME");
         let original_xdg = std::env::var_os("XDG_DATA_HOME");
-        unsafe {
-            std::env::set_var("HOME", &home);
-            std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
-        }
-        let state_dir = home.join(".local/share/harness-hat/container-keyrings");
-        assert!(!state_dir.exists());
-        let result = validate_path(&path);
-        assert!(result.is_ok(), "validation failed: {result:?}");
-        assert!(!state_dir.exists());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            unsafe {
+                std::env::set_var("HOME", &home);
+                std::env::set_var("XDG_DATA_HOME", home.join(".local/share"));
+            }
+            let state_dir = home.join(".local/share/harness-hat/container-keyrings");
+            assert!(!state_dir.exists());
+            let validation = validate_path(&path);
+            assert!(validation.is_ok(), "validation failed: {validation:?}");
+            assert!(!state_dir.exists());
+        }));
         match original_home {
             Some(value) => unsafe { std::env::set_var("HOME", value) },
             None => unsafe { std::env::remove_var("HOME") },
@@ -302,6 +307,8 @@ mod tests {
             Some(value) => unsafe { std::env::set_var("XDG_DATA_HOME", value) },
             None => unsafe { std::env::remove_var("XDG_DATA_HOME") },
         }
+        drop(_guard);
+        result.expect("workspace-local validation must not panic");
     }
 
 

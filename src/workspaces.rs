@@ -567,6 +567,10 @@ mod tests {
     use crate::config::{Config, ContainerProfile, WorkspaceConfig};
     use crate::session::SessionRecord;
     use std::fs;
+    fn temp_root() -> tempfile::TempDir {
+        tempfile::tempdir_in(std::env::current_dir().expect("current directory"))
+            .expect("temp root")
+    }
     use std::path::{Path, PathBuf};
 
     fn write_config(root: &Path, workspaces: Vec<WorkspaceConfig>) -> PathBuf {
@@ -611,7 +615,7 @@ mod tests {
 
     #[test]
     fn view_reports_template_precedence_and_running_session_ids() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let workspace_root = root.path().join("api");
         fs::create_dir_all(&workspace_root).expect("workspace");
         let workspace = workspace(&workspace_root, "api", Some("python"));
@@ -637,7 +641,7 @@ mod tests {
 
     #[test]
     fn add_rejects_duplicate_canonical_paths_and_names() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let existing_root = root.path().join("api");
         let other_root = root.path().join("other");
         fs::create_dir_all(&existing_root).expect("existing workspace");
@@ -663,7 +667,7 @@ mod tests {
 
     #[test]
     fn add_uses_basename_and_dedupes_name() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let first = root.path().join("api");
         let second = root.path().join("other").join("api");
         fs::create_dir_all(&first).expect("first workspace");
@@ -676,7 +680,7 @@ mod tests {
 
     #[test]
     fn add_keeps_registration_unchanged_when_rules_are_malformed_then_retries() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let workspace_root = root.path().join("api");
         fs::create_dir_all(&workspace_root).expect("workspace");
         let rules_path = workspace_root.join("harness-rules.toml");
@@ -708,7 +712,7 @@ mod tests {
 
     #[test]
     fn add_keeps_registration_unchanged_when_rules_path_is_unwritable_then_retries() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let workspace_root = root.path().join("api");
         fs::create_dir_all(&workspace_root).expect("workspace");
         let rules_path = workspace_root.join("harness-rules.toml");
@@ -739,7 +743,7 @@ mod tests {
 
     #[test]
     fn update_refuses_primary_config_template_and_validates_remembered_template() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let workspace_root = root.path().join("api");
         fs::create_dir_all(&workspace_root).expect("workspace");
         let config_path = write_config(
@@ -761,7 +765,7 @@ mod tests {
 
     #[test]
     fn inspect_validates_name_before_session_discovery() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let workspace_root = root.path().join("api");
         fs::create_dir_all(&workspace_root).expect("workspace");
         let mut config = Config::default();
@@ -783,7 +787,7 @@ mod tests {
 
     #[test]
     fn update_refresh_boundary_runs_before_view_rebuild() {
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let workspace_root = root.path().join("api");
         fs::create_dir_all(&workspace_root).expect("workspace");
         let config_path = write_config(
@@ -804,7 +808,7 @@ mod tests {
     #[test]
     fn final_review_add_rejects_sensitive_workspace_without_side_effects() {
         let _env_guard = crate::TEST_ENV_LOCK.lock().expect("test env lock");
-        let root = tempfile::tempdir().expect("temp root");
+        let root = temp_root();
         let home = root.path().join("home");
         let workspace_root = home.join(".ssh").join("project");
         fs::create_dir_all(&workspace_root).expect("sensitive workspace");

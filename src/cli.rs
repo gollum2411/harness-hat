@@ -476,11 +476,20 @@ fn session_exec_missing_separator(raw: &[OsString]) -> bool {
         && raw[4] != "-h"
 }
 fn print_resource_help(resource: &str) -> ! {
-    let mut command = CliOptions::command();
-    let nested = command
-        .find_subcommand_mut(resource)
-        .expect("canonical resource must be registered");
-    nested.name(format!("{COMMAND_NAME} {resource}"));
+    let name = match resource {
+        "config" => "hat config",
+        "session" => "hat session",
+        "workspaces" => "hat workspaces",
+        "template" => "hat template",
+        "approval" => "hat approval",
+        "daemon" => "hat daemon",
+        _ => unreachable!("bare resource must be canonical"),
+    };
+    let mut nested = CliOptions::command()
+        .find_subcommand(resource)
+        .expect("canonical resource must be registered")
+        .clone()
+        .name(name);
     let _ = nested.print_help();
     println!();
     std::process::exit(0);

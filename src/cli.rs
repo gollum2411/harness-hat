@@ -879,7 +879,7 @@ mod tests {
                 command: super::WorkspacesCommand::Update { name, template }
             }) if name == "api" && template == "python"
         ));
-        assert!(parse_from(argv(&["hat", "workspaces", "update", "api"])).is_err());
+        assert!(super::CliOptions::try_parse_from(argv(&["hat", "workspaces", "update", "api"])).is_err());
     }
 
     #[test]

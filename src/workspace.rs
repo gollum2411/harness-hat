@@ -17,7 +17,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::config::{Config, ContainerDef, WorkspaceConfig};
-use crate::control_client::{ControlConnection, decode_json};
+use crate::control_client::ControlConnection;
 
 /// Parameters for a fresh launch of an already registered workspace.
 #[derive(Debug, Clone)]
@@ -1224,6 +1224,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn best_matching_returns_none_when_no_workspace_contains_pwd() {
         let mut config = Config::default();
         config.workspaces = vec![workspace("only", "/repos/proj")];

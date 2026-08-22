@@ -14,6 +14,8 @@
 
 pub mod activity;
 mod ansi;
+pub mod command_output;
+pub mod control_client;
 pub mod approvals;
 pub mod cli;
 pub mod config;

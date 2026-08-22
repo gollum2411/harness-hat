@@ -17,6 +17,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::config::{Config, ContainerDef, WorkspaceConfig};
+use crate::control_client::{ControlConnection, decode_json};
 
 /// Entry point for workspace/session launch. `explicit_config` is reserved for
 /// the daemon-attached client so it uses the service's exact config.
@@ -54,18 +55,14 @@ pub fn run(
     }
 
     let token_path = config.logging.log_dir.join("token");
-    let token = read_manager_token(&token_path).with_context(|| {
+    let connection = ControlConnection::from_config(&config).with_context(|| {
         format!(
             "could not read manager token at {} — is the manager running?",
             token_path.display()
         )
     })?;
-
-    let control_url = format!(
-        "http://{}:{}",
-        config.defaults.control.server_host, config.defaults.control.server_port
-    );
-    probe_manager(&control_url).with_context(|| {
+    let control_url = connection.url("/").trim_end_matches('/').to_string();
+    probe_manager(&connection).with_context(|| {
         format!(
             "manager is not reachable at {control_url} — start it in another terminal with `{}`",
             crate::cli::COMMAND_NAME
@@ -130,8 +127,7 @@ pub fn run(
         );
         let launch_cwd = matched.mount_cwd.then(|| pwd.to_str()).flatten();
         let resp = post_launch(
-            &control_url,
-            &token,
+            &connection,
             &matched.name,
             &template,
             force_rebuild,
@@ -200,8 +196,7 @@ pub fn run(
         env_passthrough_for_template(&config, &template),
     );
     let resp = post_launch(
-        &control_url,
-        &token,
+        &connection,
         &workspace_name,
         &template,
         force_rebuild,
@@ -249,13 +244,10 @@ pub fn restart() -> Result<()> {
             )
         })?;
     let config = crate::config::load(&config_path)?;
-    let token = read_manager_token(&config.logging.log_dir.join("token"))
+    let connection = ControlConnection::from_config(&config)
         .with_context(|| "could not read manager token â€” is the daemon running?")?;
-    let control_url = format!(
-        "http://{}:{}",
-        config.defaults.control.server_host, config.defaults.control.server_port
-    );
-    probe_manager(&control_url).with_context(|| {
+    let control_url = connection.url("/").trim_end_matches('/').to_string();
+    probe_manager(&connection).with_context(|| {
         format!(
             "daemon is not reachable at {control_url}; start it with `{}`",
             crate::cli::COMMAND_NAME
@@ -265,16 +257,15 @@ pub fn restart() -> Result<()> {
         .timeout(Duration::from_secs(15))
         .build()
         .context("building http client")?;
-    let response = client
-        .post(format!("{control_url}/daemon/restart"))
-        .bearer_auth(token)
+    let response = connection
+        .authorize(client.post(connection.url("/daemon/restart")))
         .send()
         .context("posting /daemon/restart")?;
     let status = response.status();
-    let body = response
-        .bytes()
-        .context("reading daemon refresh response")?;
     if !status.is_success() {
+        let body = response
+            .bytes()
+            .context("reading daemon refresh response")?;
         if let Ok(error) = serde_json::from_slice::<LaunchError>(&body) {
             bail!("daemon refresh failed ({status}): {}", error.reason);
         }
@@ -288,7 +279,7 @@ pub fn restart() -> Result<()> {
         message: String,
     }
     let response: RestartResponse =
-        serde_json::from_slice(&body).context("parsing daemon refresh response")?;
+        decode_json(response).context("parsing daemon refresh response")?;
     println!("{}", response.message);
     Ok(())
 }
@@ -616,23 +607,13 @@ fn prompt_for_template(containers: &[ContainerDef], launch_only: bool) -> Result
 
 // ── Manager IPC ─────────────────────────────────────────────────────────────
 
-fn read_manager_token(path: &Path) -> Result<String> {
-    let contents =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let token = contents.trim().to_string();
-    if token.is_empty() {
-        bail!("{} is empty", path.display());
-    }
-    Ok(token)
-}
-
-fn probe_manager(control_url: &str) -> Result<()> {
+fn probe_manager(connection: &ControlConnection) -> Result<()> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(3))
         .build()
         .context("building http client")?;
-    let resp = client
-        .get(format!("{control_url}/healthz"))
+    let resp = connection
+        .authorize(client.get(connection.url("/healthz")))
         .send()
         .context("connecting to manager")?;
     if resp.status().is_success() {
@@ -680,8 +661,7 @@ enum StreamedEvent {
 }
 
 fn post_launch(
-    control_url: &str,
-    token: &str,
+    connection: &ControlConnection,
     workspace_name: &str,
     template: &str,
     force_rebuild: bool,
@@ -710,9 +690,8 @@ fn post_launch(
     if let Some(cwd) = cwd {
         body["cwd"] = serde_json::Value::String(cwd.to_string());
     }
-    let resp = client
-        .post(format!("{control_url}/workspace/launch"))
-        .bearer_auth(token)
+    let resp = connection
+        .authorize(client.post(connection.url("/workspace/launch")))
         .json(&body)
         .send()
         .context("posting /workspace/launch")?;

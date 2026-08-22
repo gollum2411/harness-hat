@@ -2,9 +2,10 @@ use anyhow::{Context, Result, bail};
 use std::time::Duration;
 
 use crate::cli::ApprovalCommand;
+use crate::control_client::{ControlConnection, decode_json};
 use crate::server::{
-    ApprovalAction, ApprovalActionRequest, ApprovalActionResponse, ErrorResponse,
-    PendingApprovalRecord, PendingApprovalsResponse,
+    ApprovalAction, ApprovalActionRequest, ApprovalActionResponse, PendingApprovalRecord,
+    PendingApprovalsResponse,
 };
 
 pub fn run(command: ApprovalCommand) -> Result<()> {
@@ -16,21 +17,7 @@ pub fn run(command: ApprovalCommand) -> Result<()> {
         );
     }
     let config = crate::config::load(&config_path)?;
-    let token_path = config.logging.log_dir.join("token");
-    let token = std::fs::read_to_string(&token_path).with_context(|| {
-        format!(
-            "reading daemon token at {}; is the daemon running?",
-            token_path.display()
-        )
-    })?;
-    let token = token.trim();
-    if token.is_empty() {
-        bail!("daemon token at {} is empty", token_path.display());
-    }
-    let control_url = format!(
-        "http://{}:{}",
-        config.defaults.control.server_host, config.defaults.control.server_port
-    );
+    let connection = ControlConnection::from_config(&config)?;
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
@@ -38,12 +25,11 @@ pub fn run(command: ApprovalCommand) -> Result<()> {
 
     match command {
         ApprovalCommand::List { json } => {
-            let response = client
-                .get(format!("{control_url}/approvals"))
-                .bearer_auth(token)
+            let response = connection
+                .authorize(client.get(connection.url("/approvals")))
                 .send()
                 .context("requesting pending approvals; is the daemon running?")?;
-            let approvals: PendingApprovalsResponse = decode_response(response)?;
+            let approvals: PendingApprovalsResponse = decode_json(response)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&approvals)?);
             } else {
@@ -52,8 +38,7 @@ pub fn run(command: ApprovalCommand) -> Result<()> {
         }
         ApprovalCommand::Allow { id, remember } => decide(
             &client,
-            &control_url,
-            token,
+            &connection,
             &id,
             if remember {
                 ApprovalAction::AllowForever
@@ -63,8 +48,7 @@ pub fn run(command: ApprovalCommand) -> Result<()> {
         )?,
         ApprovalCommand::Deny { id, remember } => decide(
             &client,
-            &control_url,
-            token,
+            &connection,
             &id,
             if remember {
                 ApprovalAction::DenyForever
@@ -73,7 +57,7 @@ pub fn run(command: ApprovalCommand) -> Result<()> {
             },
         )?,
         ApprovalCommand::Trust { id } => {
-            decide(&client, &control_url, token, &id, ApprovalAction::Trust)?
+            decide(&client, &connection, &id, ApprovalAction::Trust)?
         }
     }
     Ok(())
@@ -81,37 +65,18 @@ pub fn run(command: ApprovalCommand) -> Result<()> {
 
 fn decide(
     client: &reqwest::blocking::Client,
-    control_url: &str,
-    token: &str,
+    connection: &ControlConnection,
     id: &str,
     action: ApprovalAction,
 ) -> Result<()> {
-    let response = client
-        .post(format!("{control_url}/approvals/{id}"))
-        .bearer_auth(token)
+    let response = connection
+        .authorize(client.post(connection.url(&format!("/approvals/{id}"))))
         .json(&ApprovalActionRequest { action })
         .send()
         .context("sending approval decision; is the daemon running?")?;
-    let response: ApprovalActionResponse = decode_response(response)?;
+    let response: ApprovalActionResponse = decode_json(response)?;
     println!("{}: {}", response.id, response.message);
     Ok(())
-}
-
-fn decode_response<T: serde::de::DeserializeOwned>(
-    response: reqwest::blocking::Response,
-) -> Result<T> {
-    let status = response.status();
-    let body = response.bytes().context("reading daemon response")?;
-    if !status.is_success() {
-        if let Ok(error) = serde_json::from_slice::<ErrorResponse>(&body) {
-            bail!("{}: {}", error.error, error.reason);
-        }
-        bail!(
-            "daemon request failed ({status}): {}",
-            String::from_utf8_lossy(&body).trim()
-        );
-    }
-    serde_json::from_slice(&body).context("decoding daemon response")
 }
 
 fn print_approvals_table(approvals: &[PendingApprovalRecord]) {

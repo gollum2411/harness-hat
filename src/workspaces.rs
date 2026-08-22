@@ -156,6 +156,19 @@ fn find_workspace<'a>(config: &'a Config, name: &str) -> Result<&'a WorkspaceCon
         })
 }
 
+fn inspect_with_session_source<F>(
+    config: &Config,
+    name: &str,
+    discover_sessions: F,
+) -> Result<WorkspaceView>
+where
+    F: FnOnce() -> Result<Vec<SessionRecord>>,
+{
+    let workspace = find_workspace(config, name)?;
+    let sessions = discover_sessions()?;
+    view_for_workspace(config, workspace, &sessions)
+}
+
 /// Return canonical workspace views in config order.
 pub fn list(config_path: &Path) -> Result<Vec<WorkspaceView>> {
     let config = load_config(config_path)?;
@@ -169,8 +182,7 @@ pub fn list(config_path: &Path) -> Result<Vec<WorkspaceView>> {
 
 pub fn inspect(config_path: &Path, name: &str) -> Result<WorkspaceView> {
     let config = load_config(config_path)?;
-    let sessions = running_sessions()?;
-    view_for_workspace(&config, find_workspace(&config, name)?, &sessions)
+    inspect_with_session_source(&config, name, running_sessions)
 }
 
 fn resolve_template(config: &Config, workspace_path: &Path, requested: &str) -> Result<String> {
@@ -212,6 +224,28 @@ fn resolve_template(config: &Config, workspace_path: &Path, requested: &str) -> 
 fn reload_after_mutation(config: &Config) -> Result<()> {
     let _ = reload_active_daemon(config)?;
     Ok(())
+}
+
+fn finish_workspace_mutation_with<F>(
+    config_path: &Path,
+    config: &Config,
+    name: &str,
+    reload: F,
+) -> Result<WorkspaceView>
+where
+    F: FnOnce(&Config) -> Result<()>,
+{
+    reload(config)?;
+    let updated = load_config(config_path)?;
+    view_for_workspace(&updated, find_workspace(&updated, name)?, &[])
+}
+
+fn finish_workspace_mutation(
+    config_path: &Path,
+    config: &Config,
+    name: &str,
+) -> Result<WorkspaceView> {
+    finish_workspace_mutation_with(config_path, config, name, reload_after_mutation)
 }
 
 fn read_rules_snapshot(path: &Path) -> Result<Option<Vec<u8>>> {
@@ -339,13 +373,7 @@ pub fn add(
         template: None,
         mount_cwd: false,
     });
-    reload_after_mutation(&config)?;
-    let updated = load_config(config_path)?;
-    view_for_workspace(
-        &updated,
-        find_workspace(&updated, &workspace_name)?,
-        &[],
-    )
+    finish_workspace_mutation(config_path, &config, &workspace_name)
 }
 /// Update only the remembered workspace-local template.
 pub fn update(config_path: &Path, name: &str, template: &str) -> Result<WorkspaceView> {
@@ -362,8 +390,7 @@ pub fn update(config_path: &Path, name: &str, template: &str) -> Result<Workspac
         &workspace_rules_path(&workspace),
         &selected,
     )?;
-    let updated = load_config(config_path)?;
-    view_for_workspace(&updated, find_workspace(&updated, name)?, &[])
+    finish_workspace_mutation(config_path, &config, name)
 }
 
 /// Remove a registration without touching the workspace directory or rules.
@@ -778,5 +805,48 @@ mod tests {
             .expect("write config");
         let invalid = update(&config_path, "api", "missing").expect_err("invalid template");
         assert!(invalid.to_string().contains("not_found"));
+    }
+
+    #[test]
+    fn inspect_validates_name_before_session_discovery() {
+        let root = tempfile::tempdir().expect("temp root");
+        let workspace_root = root.path().join("api");
+        fs::create_dir_all(&workspace_root).expect("workspace");
+        let mut config = Config::default();
+        config.workspaces = vec![workspace(&workspace_root, "api", None)];
+        let discovery_error = || -> Result<Vec<SessionRecord>> {
+            Err(workspace_error("operation_failed", "docker unavailable"))
+        };
+
+        let missing = inspect_with_session_source(&config, "missing", discovery_error)
+            .expect_err("missing name must be rejected before discovery");
+        assert!(missing.to_string().contains("not_found"));
+
+        let existing = inspect_with_session_source(&config, "api", || {
+            Err(workspace_error("operation_failed", "docker unavailable"))
+        })
+        .expect_err("existing name must propagate discovery failure");
+        assert!(existing.to_string().contains("operation_failed"));
+    }
+
+    #[test]
+    fn update_refresh_boundary_runs_before_view_rebuild() {
+        let root = tempfile::tempdir().expect("temp root");
+        let workspace_root = root.path().join("api");
+        fs::create_dir_all(&workspace_root).expect("workspace");
+        let config_path = write_config(
+            root.path(),
+            vec![workspace(&workspace_root, "api", None)],
+        );
+        let config = crate::config::load(&config_path).expect("load config");
+
+        let error = finish_workspace_mutation_with(
+            &config_path,
+            &config,
+            "api",
+            |_| Err(anyhow::anyhow!("refresh failed")),
+        )
+        .expect_err("refresh failure must prevent view rebuild");
+        assert!(error.to_string().contains("refresh failed"));
     }
 }

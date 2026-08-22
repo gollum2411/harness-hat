@@ -459,7 +459,7 @@ mod tests {
         assert!(network.contains("api"));
 
         let hostdo = format_approval_inspect(&records[1]);
-        assert!(hostdo.contains("cargo test"));
+        assert!(hostdo.contains("ARGV: [\"cargo\",\"test\"]"));
         assert!(hostdo.contains("run the focused tests"));
         assert!(hostdo.contains("/workspace/api"));
         assert!(hostdo.contains("rust:latest"));

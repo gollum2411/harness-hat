@@ -245,7 +245,60 @@ USER coder
 
 Harness Hat discovers compatible workspace-local Dockerfiles and adds them to the template picker.
 
-## Reusable sessions and persistent agent state
+## Resource-oriented command reference
+
+The canonical interface is organized by resource and action. Bare resources show
+their action help without starting Docker, reading a config, or contacting the
+daemon:
+
+```text
+hat session list|inspect|start|attach|exec|open|stop
+hat workspaces list|inspect|add|update|remove
+hat template list|inspect|build
+hat approval list|inspect|allow|deny|trust
+hat daemon status|install|uninstall|reload
+hat config init|path|validate
+```
+
+Read actions (`list`, `inspect`, `status`, `path`, and `validate`) accept
+`--json`. JSON is one versioned document on stdout (`schema_version: 1`), while
+progress and diagnostics go to stderr. IDs are strings, timestamps are UTC
+RFC 3339 values, and secrets, tokens, credentials, and fixed environment
+values are never included. Syntax errors exit 2, operational failures exit 1,
+and successful empty lists still exit 0. `session exec` requires `--` and
+returns the command's exit code unchanged.
+
+`workspaces` is intentionally plural. The existing singular `workspace` is a
+permanent alias of the cwd-aware `ws` workflow and accepts arbitrary trailing
+container commands; using the singular spelling for management actions would
+break those invocations.
+
+### Permanent compatibility shortcuts
+
+These forms remain supported with their existing parsing, output, exit status,
+and side effects:
+
+| Existing form | Canonical operation or role |
+| --- | --- |
+| `hat` | TUI, unchanged |
+| `hat sh` / `hat shell` | `hat session list` |
+| `hat sh ID` | `hat session attach ID` |
+| `hat sh ID COMMAND...` | `hat session exec ID -- COMMAND...` |
+| `hat sh ID open EDITOR` | `hat session open ID EDITOR` |
+| `hat sh ID --kill` | `hat session stop ID` |
+| `hat sh new --path PATH` | add/find workspace, start a fresh session, print its ID |
+| `hat ws ...` | cwd-aware workflow, unchanged |
+| `hat workspace ...` | exact alias of `ws`, unchanged |
+| `hat wp ...` | deprecated alias, still functional |
+| `hat ws --list` | workspace-list shortcut, unchanged |
+| `hat approvals ...` | permanent plural alias for `hat approval ...` |
+| `hat rebuild ...` | selected/all-template build shortcut |
+| `hat restart` | permanent shortcut for `hat daemon reload` |
+| `hat install [--headless]` | permanent shortcut for `hat daemon install` |
+| `hat uninstall` | permanent shortcut for `hat daemon uninstall` |
+| `hat init [PATH]` | permanent shortcut for `hat config init [PATH]` |
+
+## Permanent shortcut quick start
 
 `hat install` creates a per-user background agent that starts with the graphical desktop session. On a headless Linux host, use `hat install --headless`; it installs the same `systemd --user` service without graphical dependencies and enables lingering so it can run across logout and at boot.
 

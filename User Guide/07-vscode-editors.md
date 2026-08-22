@@ -15,9 +15,7 @@ cd ~/src/my-awesome-project
 hat ws
 ```
 
-> **Expected result:** Harness Hat opens or attaches to a session for the project. Leave the session running while you use the editor.
-
-To create a fresh session for an explicit directory without attaching, use `hat sh new --path DIRECTORY`.
+> **Expected result:** Harness Hat opens or attaches to a session for the project. Leave the session running while you use the editor. For an explicit fresh launch without attaching, use `hat session start my-awesome-project` (or the `hat sh new --path DIRECTORY` shortcut).
 
 ## Step 2: Install The Container Integration
 
@@ -37,7 +35,13 @@ Open the Extensions view or the IDE’s extension marketplace and install or ena
 
 After the Dev Containers integration is installed, choose either this
 command-line flow or the manual editor attachment in Step 4. A running
-session can be opened directly with:
+session can be opened directly with the canonical session action:
+
+```sh
+hat session open <ID> codium
+```
+
+The permanent shortcuts remain available:
 
 ```sh
 hat ws open codium          # use the current directory's session
@@ -61,8 +65,7 @@ In the editor:
 
 1. Open the Command Palette with `Cmd+Shift+P` on macOS or `Ctrl+Shift+P` on Linux and Windows.
 2. Run **Dev Containers: Attach to Running Container**.
-3. Select the running Harness Hat container for your project. Use `hat sh` in a **terminal** to list the Harness Hat session ID and Docker container ID when more than one is running.
-4. Open the workspace folder in the attached editor. It is normally the mirrored absolute POSIX path. On Windows, use the best-effort drive path (for example, `/C/Users/you/project`); when mirroring is disabled, use the configured mount target (normally `/workspace`).
+3. Select the running Harness Hat container for your project. Use `hat session list` (or the `hat sh` shortcut) in a **terminal** to list the Harness Hat session ID and Docker container ID when more than one is running.
 
 > **Expected result:** the editor opens a remote window backed by the already-running Harness Hat container. Integrated terminals, language servers, debugging, and extensions run in that container and use the project files mounted by Harness Hat.
 
@@ -74,8 +77,7 @@ Once you're attached to the running container, any agents you use in the IDE wil
 
 ## Troubleshooting
 
-- **The attach command is missing:** install or enable the editor’s Development Containers integration, then reload the editor window.
-- **No Harness Hat container appears:** run `hat sh` in a **terminal** and confirm the session is listed. Start one with `hat ws` if needed.
+- **No Harness Hat container appears:** run `hat session list` (or `hat sh`) in a **terminal** and confirm the session is listed. Start one with `hat session start <WORKSPACE>` or `hat ws` if needed.
 - **The workspace folder is not `/workspace`:** check whether the workspace has mirroring enabled (the default); open the mirrored path described above.
 - **An extension is only installed locally:** install it again in the attached remote window. Editor extensions that run tools or language servers must be installed in the container.
 

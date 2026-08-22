@@ -1,4 +1,17 @@
 # Changelog
+## Unreleased
+
+### Added
+
+- Added the resource-oriented `hat session`, `hat workspaces`, `hat template`, `hat approval`, `hat daemon`, and `hat config` command tree with discoverable bare-resource help.
+- Added versioned JSON views for canonical read actions, stable error envelopes, daemon status, and read-only config validation.
+- Added canonical session lifecycle, workspace management, template inspection/build selection, approval decisions, daemon lifecycle, and config path/validation operations.
+
+### Changed
+
+- Made canonical resources primary in help and documentation while retaining every `sh`/`shell`, `ws`/`workspace`/`wp`, `approvals`, `rebuild`, `restart`, `install`, `uninstall`, and `init` shortcut with its legacy contract.
+- Updated selected-session TUI hints to show canonical attach, exec, open, and stop commands.
+
 
 ## 0.8.7 Aug 14, 2026
 

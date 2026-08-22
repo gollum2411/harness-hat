@@ -295,15 +295,19 @@ impl ContainerSession {
         format!("{} sh {}", crate::cli::COMMAND_NAME, self.alias)
     }
 
-    /// Every useful `hat sh` form for this session. Keep this list next to the
-    /// session identity so the TUI and reconnect messages use the same ID.
+    /// The canonical session actions shown in the selected-session pane.
+    /// Legacy `sh` forms remain available as permanent shortcuts, but keeping
+    /// this narrow list canonical avoids presenting two parallel command sets.
     pub fn shell_commands(&self) -> [String; 4] {
-        let base = self.shell_in_hint();
+        Self::canonical_session_commands(&self.alias)
+    }
+
+    fn canonical_session_commands(id: &str) -> [String; 4] {
         [
-            format!("{base}  [attach]"),
-            format!("{base} <COMMAND...>  [run a command]"),
-            format!("{base} open EDITOR  [open a VS Code-compatible editor]"),
-            format!("{base} --kill  [stop the session]"),
+            format!("{} session attach {id}", crate::cli::COMMAND_NAME),
+            format!("{} session exec {id} -- <COMMAND...>", crate::cli::COMMAND_NAME),
+            format!("{} session open {id} EDITOR", crate::cli::COMMAND_NAME),
+            format!("{} session stop {id}", crate::cli::COMMAND_NAME),
         ]
     }
 
@@ -659,6 +663,19 @@ mod tests {
             Some("my proj")
         );
         assert_eq!(super::parse_docker_label(labels, "missing"), None);
+    }
+
+    #[test]
+    fn selected_session_commands_use_the_canonical_resource_forms() {
+        assert_eq!(
+            super::ContainerSession::canonical_session_commands("42"),
+            [
+                "hat session attach 42".to_string(),
+                "hat session exec 42 -- <COMMAND...>".to_string(),
+                "hat session open 42 EDITOR".to_string(),
+                "hat session stop 42".to_string(),
+            ]
+        );
     }
 
     #[test]

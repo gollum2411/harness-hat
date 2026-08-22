@@ -12,8 +12,6 @@ This guide is for developers using Harness Hat to run projects and coding agents
 
 Start with [Set up Harness Hat](01-setup.md).
 
-## Where commands run
-
 - **Terminal** means Terminal, PowerShell, Command Prompt, or a Linux shell on the development machine. Run all `hat`, `docker`, `cargo`, and `rustup` commands there unless a guide page says otherwise.
-- **Session terminal** means a shell after `hat sh` or `hat ws` has attached to a Harness Hat container. Run agent CLIs, `hostdo`, `killme`, and normal project commands there.
-- Harness Hat writes its configuration and project-policy files for normal workflows.
+- **Session terminal** means a shell after `hat session attach ID` (or the permanent `hat sh ID` shortcut) has attached to a Harness Hat container. Run agent CLIs, `hostdo`, `killme`, and normal project commands there.
+- Harness Hat writes its configuration and project-policy files for normal workflows. Canonical resource commands are shown first; `ws`, `sh`, and the other legacy forms remain permanent shortcuts with their existing behavior.

@@ -77,10 +77,10 @@ This guide uses one global configuration file for every developer:
 ~/.config/harness-hat/harness-hat.toml
 ```
 
-Run `hat install` as your normal signed-in desktop user. Do not prefix it with `sudo`: the agent is per-user so it can access your Docker Desktop session and display approval dialogs. On its first run, it creates that default global config and its Docker assets, then installs the required per-user graphical background agent:
+Run `hat daemon install` as your normal signed-in desktop user. Do not prefix it with `sudo`: the agent is per-user so it can access your Docker Desktop session and display approval dialogs. On its first run, it creates that default global config and its Docker assets, then installs the required per-user graphical background agent. The permanent `hat install` shortcut remains equivalent.
 
 ```sh
-hat install
+hat daemon install
 ```
 
 > **Expected result:** the first run reports that it created the default global config at `~/.config/harness-hat/harness-hat.toml`, then reports that the background agent was installed for the current desktop user. Later runs keep the existing config and reinstall the agent. If installation fails, first confirm `docker version` and `hat --version` work in the same terminal; then restart the terminal and retry.
@@ -90,12 +90,12 @@ hat install
 For a Linux machine reached through SSH with no graphical session, install the per-user service with:
 
 ```sh
-hat install --headless
+hat daemon install --headless
 ```
 
-Run this as the normal Docker-enabled user, not with `sudo`. Harness Hat uses `loginctl enable-linger` for that user, allowing the `systemd --user` service to start at boot and remain active after logout. If lingering cannot be enabled, installation stops with an error instead of installing a service that silently disappears after the SSH session ends. `hat uninstall` does not disable lingering because other user services may depend on it.
+`hat install --headless` is the permanent compatibility shortcut. Run either form as the normal Docker-enabled user, not with `sudo`. Harness Hat uses `loginctl enable-linger` for that user, allowing the `systemd --user` service to start at boot and remain active after logout. If lingering cannot be enabled, installation stops with an error instead of installing a service that silently disappears after the SSH session ends. `hat daemon uninstall` (or its `hat uninstall` shortcut) does not disable lingering because other user services may depend on it.
 
-Headless installs never attempt to display native dialogs. Use `hat approvals` over SSH or attach the normal `hat` TUI to handle queued requests.
+Headless installs never attempt to display native dialogs. Use `hat approval` over SSH or attach the normal `hat` TUI to handle queued requests.
 
 
 Continue with [Workspaces](02-workspaces.md).

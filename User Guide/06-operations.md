@@ -2,7 +2,53 @@
 
 [Previous: Hostdo](05-hostdo.md) | [Guide index](README.md) | [Back to setup](01-setup.md)
 
-## Everyday commands
+## Canonical resource operations
+
+The primary command tree makes each operation explicit:
+
+```text
+hat session list|inspect|start|attach|exec|open|stop
+hat workspaces list|inspect|add|update|remove
+hat template list|inspect|build
+hat approval list|inspect|allow|deny|trust
+hat daemon status|install|uninstall|reload
+hat config init|path|validate
+```
+
+Use `hat session attach ID` or `hat session exec ID -- COMMAND...` for a
+known session. `hat session start WORKSPACE` always starts a fresh session and
+prints its ID without attaching; `--template` is a one-launch override. Use
+`hat session stop ID` to stop it and `hat session open ID EDITOR` to launch a
+PATH-resolved editor.
+
+Workspace management is intentionally plural and does not launch sessions:
+
+```sh
+hat workspaces list
+hat workspaces inspect my-project
+hat workspaces add ~/src/my-project --name my-project
+hat workspaces update my-project --template rust
+hat workspaces remove my-project --stop-sessions
+```
+
+`hat template list|inspect` expose configured and workspace-local templates;
+`hat template build NAME` (or `--all`) performs an explicit build. Approval
+inspection and decisions use `hat approval`; daemon lifecycle uses `hat daemon`
+(`reload`, not `restart`); configuration inspection uses `hat config path` and
+the read-only `hat config validate`.
+
+Read actions accept `--json`. Their stdout is exactly one versioned JSON
+document, with progress and diagnostics on stderr; JSON never contains ANSI,
+tokens, credentials, or environment values. Empty lists are successful. Exit
+2 means CLI syntax, exit 1 means an operational failure, and `session exec`
+returns the executed command's exit code unchanged. JSON failures are rendered
+as `{"error":{"code":"...","message":"..."}}` on stderr.
+
+The shorter `hat ws`, `hat sh`, `hat approvals`, `hat restart`, `hat install`,
+and related forms below are permanent compatibility shortcuts, not a second
+canonical command tree.
+
+## Permanent shortcut commands
 
 Run these commands in a **terminal**:
 

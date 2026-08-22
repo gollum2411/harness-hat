@@ -615,6 +615,14 @@ mod tests {
     fn template_view_contains_non_secret_fields_and_redacts_values() {
         let root = tempfile::tempdir().expect("temp root");
         let config = config(root.path());
+        let workspace_root = root.path().join("api");
+        std::fs::create_dir_all(&workspace_root).expect("workspace");
+        std::fs::write(
+            workspace_root.join("custom.dockerfile"),
+            "FROM harness-hat-base:local\nRUN echo local-secret\n",
+        )
+        .expect("local Dockerfile");
+
         let record = &catalog(&config, None).expect("catalog")[0];
         let view: &TemplateView = &record.view;
         assert_eq!(view.image, "harness-hat-rust:local");
@@ -624,10 +632,7 @@ mod tests {
         assert_eq!(view.shm_size.as_deref(), Some("1g"));
         assert_eq!(view.attach_shell.as_deref(), Some("/bin/zsh"));
         assert_eq!(view.env_names, vec!["API_KEY", "ZED_SECRET_TOKEN"]);
-        assert_eq!(
-            view.passthrough_env_names,
-            vec!["PATH", "ZED_SECRET_TOKEN"]
-        );
+        assert_eq!(view.passthrough_env_names, vec!["PATH", "ZED_SECRET_TOKEN"]);
         assert_eq!(view.allowed_hosts, vec!["registry.example"]);
         assert_eq!(
             view.localhost_forwards,
@@ -641,7 +646,17 @@ mod tests {
         assert!(encoded.contains("ZED_SECRET_TOKEN"));
         assert!(!encoded.contains("do-not-print"));
         assert!(!encoded.contains("also-secret"));
-        assert!(!encoded.contains("local-secret"));
+
+        let workspace = workspace(root.path());
+        let records = with_temp_home(root.path(), || catalog(&config, Some(&workspace)))
+            .expect("workspace catalog");
+        let local = records
+            .iter()
+            .find(|record| record.view.name == "custom")
+            .expect("local template");
+        assert_eq!(local.view.source, "workspace");
+        let local_encoded = serde_json::to_string(&local.view).expect("serialize local view");
+        assert!(!local_encoded.contains("local-secret"));
     }
 
     #[test]

@@ -2,7 +2,25 @@
 
 [Previous: Workspaces](02-workspaces.md) | [Guide index](README.md) | [Next: Claude Code](04-claude.md)
 
-Harness Hat manages its configuration and policy files for normal developer workflows. `hat install` creates the global configuration at `~/.config/harness-hat/harness-hat.toml`; creating a workspace through the TUI or `hat ws` records the workspace automatically.
+Harness Hat manages its configuration and policy files for normal developer workflows. `hat daemon install` creates the global configuration at `~/.config/harness-hat/harness-hat.toml`; `hat install` remains the permanent installation shortcut. Creating a workspace through the TUI or `hat ws` records the workspace automatically.
+
+## Config and daemon resource commands
+
+Use the canonical config resource for explicit, scriptable operations:
+
+```sh
+hat config init [PATH]
+hat config path --json
+hat config validate [PATH] --json
+hat daemon status --json
+hat daemon reload
+```
+
+`config validate` is read-only: it parses the selected file and checks rules,
+workspace, and template references without persisting an instance ID or
+creating keyring/session state. Read JSON writes exactly one versioned document
+to stdout; diagnostics and progress go to stderr. `hat restart` remains the
+permanent shortcut for `hat daemon reload`.
 
 ## Global Configuration
 
@@ -24,7 +42,7 @@ host_port = 11434
 
 Inside a new session, `localhost:8081` reaches host port `11434`. Omitting `host_port` uses the same port. A rule with the same `container_port` overrides the selected template's forward; changes apply to newly launched sessions.
 
-Review remembered project-policy changes through normal version control. A changed global or project policy file blocks new network and host-command decisions until its current version is reviewed and trusted in the system dialog, the attached headless TUI, or `hat approvals trust ID`. Dismissing the review keeps requests blocked.
+Review remembered project-policy changes through normal version control. A changed global or project policy file blocks new network and host-command decisions until its current version is reviewed and trusted in the system dialog, the attached headless TUI, or `hat approval trust ID` (the permanent `hat approvals trust ID` shortcut remains available). Dismissing the review keeps requests blocked.
 
 ## Team-Managed Settings
 

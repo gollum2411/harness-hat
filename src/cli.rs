@@ -1,5 +1,5 @@
 use anyhow::{Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
@@ -17,7 +17,12 @@ pub fn ensure_not_hostdo_child() -> Result<()> {
 }
 
 #[derive(Debug, Clone, Parser)]
-#[command(name = COMMAND_NAME, version, about = "Harness Hat — manager UI and daemon client")]
+#[command(
+    name = COMMAND_NAME,
+    version,
+    about = "Harness Hat — manager UI and daemon client",
+    after_help = "\nShortcuts (permanent compatibility forms):\n  ws, workspace       cwd-aware workspace workflow\n  sh, shell           session listing and ID actions\n  approvals           plural approval shortcut\n  rebuild             selected/all-template build shortcut\n  restart             daemon reload shortcut\n  install             daemon installation shortcut\n  uninstall           daemon removal shortcut\n  init                config initialization shortcut\n"
+)]
 struct CliOptions {
     #[command(subcommand)]
     command: Option<Command>,
@@ -28,6 +33,7 @@ struct CliOptions {
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
     /// Generate a sample config file (defaults to ./harness-hat.toml).
+    #[command(hide = true)]
     Init {
         #[arg(value_name = "PATH")]
         path: Option<PathBuf>,
@@ -41,7 +47,7 @@ pub enum Command {
     /// With no id, lists sessions. Any args after an id are passed verbatim to
     /// `docker exec`; use `ID open EDITOR` to launch an attached IDE. EDITOR
     /// must be one executable name available on PATH.
-    #[command(name = "sh", visible_alias = "shell")]
+    #[command(name = "sh", visible_alias = "shell", hide = true)]
     Shell {
         #[arg(value_name = "ID")]
         id: Option<String>,
@@ -83,7 +89,7 @@ pub enum Command {
     ///
     /// Any args after the subcommand are passed verbatim to `docker exec`
     /// (same passthrough behavior as `hat sh ID …`).
-    #[command(name = "ws", visible_alias = "workspace", alias = "wp")]
+    #[command(name = "ws", visible_alias = "workspace", alias = "wp", hide = true)]
     Workspace {
         /// List configured workspaces without starting or attaching to a session.
         #[arg(
@@ -117,6 +123,7 @@ pub enum Command {
     },
     /// Rebuild the base image followed by selected templates, or every
     /// Dockerfile template in the configured docker_dir when none are named.
+    #[command(hide = true)]
     Rebuild {
         /// Disable Docker's layer cache for the base and template builds.
         #[arg(long)]
@@ -131,8 +138,10 @@ pub enum Command {
         command: TemplateCommand,
     },
     /// Reload the daemon configuration and refresh its caches without stopping sessions.
+    #[command(hide = true)]
     Restart,
     /// Install Harness Hat as a per-user background agent.
+    #[command(hide = true)]
     Install {
         /// On Linux, install without graphical-session dependencies and keep
         /// the user service running across logout via systemd lingering.
@@ -145,6 +154,7 @@ pub enum Command {
         command: ApprovalCommand,
     },
     /// Legacy plural shortcut; its list output retains the unversioned contract.
+    #[command(hide = true)]
     Approvals {
         #[command(subcommand)]
         command: ApprovalCommand,
@@ -155,6 +165,7 @@ pub enum Command {
         command: DaemonCommand,
     },
     /// Remove the per-user Harness Hat background agent.
+    #[command(hide = true)]
     Uninstall,
     /// Internal: pop a native system dialog and print the result to stdout.
     /// Invoked by the manager as a subprocess so the dialog has its own
@@ -416,7 +427,63 @@ pub struct Cli {
 
 pub fn parse() -> Result<Cli> {
     let raw: Vec<OsString> = std::env::args_os().collect();
+    if let Some(resource) = bare_resource(&raw) {
+        print_resource_help(resource);
+    }
+    if session_exec_missing_separator(&raw) {
+        let mut command = CliOptions::command();
+        command
+            .error(
+                clap::error::ErrorKind::InvalidValue,
+                "`session exec` requires the `--` separator before COMMAND...",
+            )
+            .exit();
+    }
+    if is_daemon_restart(&raw) {
+        let mut command = CliOptions::command();
+        command
+            .error(
+                clap::error::ErrorKind::InvalidSubcommand,
+                "`daemon restart` is not available; use `hat daemon reload`",
+            )
+            .exit();
+    }
     parse_from(raw)
+}
+
+fn bare_resource(raw: &[OsString]) -> Option<&str> {
+    if raw.len() != 2 {
+        return None;
+    }
+    match raw[1].to_str()? {
+        "config" | "session" | "workspaces" | "template" | "approval" | "daemon" => {
+            Some(raw[1].to_str()?)
+        }
+        _ => None,
+    }
+}
+
+fn is_daemon_restart(raw: &[OsString]) -> bool {
+    raw.len() == 3 && raw[1] == "daemon" && raw[2] == "restart"
+}
+
+fn session_exec_missing_separator(raw: &[OsString]) -> bool {
+    raw.len() >= 5
+        && raw[1] == "session"
+        && raw[2] == "exec"
+        && raw[4] != "--"
+        && raw[4] != "--help"
+        && raw[4] != "-h"
+}
+fn print_resource_help(resource: &str) -> ! {
+    let mut command = CliOptions::command();
+    let nested = command
+        .find_subcommand_mut(resource)
+        .expect("canonical resource must be registered");
+    nested.name(format!("{COMMAND_NAME} {resource}"));
+    let _ = nested.print_help();
+    println!();
+    std::process::exit(0);
 }
 
 pub fn parse_from(raw: Vec<OsString>) -> Result<Cli> {
@@ -844,6 +911,179 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn legacy_compatibility_matrix_preserves_variants_and_fields() {
+        assert!(parse_from(argv(&["hat"]))
+            .expect("bare hat")
+            .command
+            .is_none());
+
+        for spelling in ["sh", "shell"] {
+            let cli = parse_from(argv(&["hat", spelling])).expect("session list shortcut");
+            assert!(matches!(
+                cli.command,
+                Some(Command::Shell {
+                    id: None,
+                    path: None,
+                    kill: false,
+                    ref args,
+                    open: None
+                }) if args.is_empty()
+            ));
+        }
+
+        let cli = parse_from(argv(&["hat", "sh", "42"])).expect("session attach shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Shell {
+                id: Some(id),
+                path: None,
+                kill: false,
+                ref args,
+                open: None
+            }) if id == "42" && args.is_empty()
+        ));
+
+        let cli = parse_from(argv(&["hat", "sh", "42", "cargo", "test", "--all"]))
+            .expect("session exec shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Shell {
+                id: Some(id),
+                path: None,
+                kill: false,
+                args,
+                open: None
+            }) if id == "42"
+                && args == vec![OsString::from("cargo"), OsString::from("test"), OsString::from("--all")]
+        ));
+
+        let cli = parse_from(argv(&["hat", "sh", "42", "open", "codium"]))
+            .expect("session open shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Shell {
+                id: Some(id),
+                path: None,
+                kill: false,
+                args,
+                open: Some(editor)
+            }) if id == "42" && args.is_empty() && editor.binary() == OsStr::new("codium")
+        ));
+
+        let cli = parse_from(argv(&["hat", "sh", "42", "--kill"]))
+            .expect("session stop shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Shell {
+                id: Some(id),
+                path: None,
+                kill: true,
+                ref args,
+                open: None
+            }) if id == "42" && args.is_empty()
+        ));
+
+        let cli = parse_from(argv(&["hat", "sh", "new", "--path", "/tmp/project"]))
+            .expect("new session shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Shell {
+                id: Some(id),
+                path: Some(path),
+                kill: false,
+                ref args,
+                open: None
+            }) if id == "new" && path == PathBuf::from("/tmp/project") && args.is_empty()
+        ));
+
+        for spelling in ["ws", "workspace", "wp"] {
+            let cli = parse_from(argv(&["hat", spelling])).expect("workspace shortcut");
+            assert!(matches!(
+                cli.command,
+                Some(Command::Workspace {
+                    list: false,
+                    template: None,
+                    name: None,
+                    rebuild: false,
+                    new: false,
+                    ref args,
+                    open: None
+                }) if args.is_empty()
+            ));
+        }
+
+        let cli = parse_from(argv(&["hat", "ws", "--list"]))
+            .expect("workspace list shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Workspace { list: true, ref args, .. }) if args.is_empty()
+        ));
+
+        let cli = parse_from(argv(&["hat", "approvals", "list"]))
+            .expect("plural approval list shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Approvals {
+                command: ApprovalCommand::List { json: false }
+            })
+        ));
+        let cli = parse_from(argv(&["hat", "approvals", "allow", "42", "--remember"]))
+            .expect("plural approval allow shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Approvals {
+                command: ApprovalCommand::Allow { id, remember: true }
+            }) if id == "42"
+        ));
+        let cli = parse_from(argv(&["hat", "approvals", "deny", "0042"]))
+            .expect("plural approval deny shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Approvals {
+                command: ApprovalCommand::Deny { id, remember: false }
+            }) if id == "0042"
+        ));
+        let cli = parse_from(argv(&["hat", "approvals", "trust", "17"]))
+            .expect("plural approval trust shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Approvals {
+                command: ApprovalCommand::Trust { id }
+            }) if id == "17"
+        ));
+
+        let cli = parse_from(argv(&["hat", "rebuild", "--no-cache", "rust"]))
+            .expect("rebuild shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Rebuild { no_cache: true, templates })
+                if templates == vec!["rust".to_string()]
+        ));
+        assert!(matches!(
+            parse_from(argv(&["hat", "restart"])).expect("restart shortcut").command,
+            Some(Command::Restart)
+        ));
+        assert!(matches!(
+            parse_from(argv(&["hat", "install", "--headless"]))
+                .expect("install shortcut")
+                .command,
+            Some(Command::Install { headless: true })
+        ));
+        assert!(matches!(
+            parse_from(argv(&["hat", "uninstall"]))
+                .expect("uninstall shortcut")
+                .command,
+            Some(Command::Uninstall)
+        ));
+        let cli = parse_from(argv(&["hat", "init", "custom.toml"]))
+            .expect("config init shortcut");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Init { path: Some(path) }) if path == PathBuf::from("custom.toml")
+        ));
+    }
+
 
     #[test]
     fn nested_open_action_accepts_any_single_executable_name() {

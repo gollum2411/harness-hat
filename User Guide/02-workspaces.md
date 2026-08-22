@@ -6,6 +6,24 @@ A Docker session cannot see files on the development machine until Harness Hat i
 
 Choose one of these two paths. Both register the workspace automatically; no configuration file needs to be created or edited.
 
+## Canonical workspace management
+
+The resource-oriented management commands use the plural `workspaces` namespace:
+
+```sh
+hat workspaces list
+hat workspaces inspect my-project
+hat workspaces add ~/src/my-project --name my-project --template rust
+hat workspaces update my-project --template python
+hat workspaces remove my-project --stop-sessions
+```
+
+These actions register, inspect, update, or remove workspace definitions; they
+do not implicitly launch a session. Use `hat session start my-project` for an
+explicit fresh launch. The singular `hat workspace` remains the permanent
+compatibility alias for the cwd-aware `hat ws` workflow because it accepts
+arbitrary trailing container commands.
+
 ## Path 1: Create A Workspace In The TUI
 
 Run this in a **terminal**:
@@ -29,7 +47,7 @@ cd ~/src/my-awesome-project
 hat ws
 ```
 
-`hat ws` is the canonical spelling (`hat workspace` remains available as a compatibility alias):
+`hat ws` is the permanent ergonomic shortcut for the cwd-aware workflow; `hat workspace` remains its compatibility alias. Canonical workspace management uses the plural `hat workspaces` namespace:
 
 ```sh
 hat ws
@@ -53,7 +71,7 @@ The two commands operate on the same global sessions: choose `hat sh <ID>` for a
 
 Use this path when you are already in the project and want to start work immediately.
 
-To run a command immediately inside docker instead of opening a shell, put it after `workspace`:
+To run a command immediately inside Docker instead of opening a shell, put it after `hat ws`:
 
 ```sh
 # launch claude with all permission asks disabled.
@@ -76,22 +94,26 @@ Path mirroring is enabled by default. To make that choice explicit, edit the `ha
 mirror_cwd = true
 ```
 
-Start a new session after saving the change. An absolute POSIX workspace path such as `/home/user/my-project` appears at `/home/user/my-project` inside Linux sessions. On Windows, a drive path such as `C:\Users\you\my-project` appears at the best-effort container path `/C/Users/you/my-project`. Set `mirror_cwd = false` to use the configured container location (normally `/workspace`) instead.
+Start a new session after saving the change. An absolute POSIX workspace path such as `/home/user/my-project` appears at `/home/user/my-project` inside Linux sessions. On Windows, a drive path such as `C:\Users\you\project` appears at the best-effort container path `/C/Users/you/my-project`. Set `mirror_cwd = false` to use the configured container location (normally `/workspace`) instead.
 
 ## Choose A Template Or Rebuild
 
-Templates determine which development tools are available in the session. Choose a Rust template for a Rust project, for example, or select a different template when trying another environment. Harness Hat remembers the selection in the workspace's `harness-rules.toml`. Rebuild when Harness Hat or its Dockerfiles change, or when you want the image-installed tools and packages refreshed.
+Templates determine which development tools are available in the session. Choose a Rust template for a Rust project, for example, or select a different template when trying another environment. `hat workspaces update` persists a remembered choice in the workspace's `harness-rules.toml`; `hat session start --template` is a one-launch override and does not change that policy.
 
 Run these commands in a **terminal**:
 
 ```sh
-# Run your workspace using the "rust" template.
+# Run your workspace using the "rust" template through the shortcut.
 hat ws --template rust
-# Run your workspace with a specific name and the "python" template
+# Canonically choose a template for a fresh session without changing policy.
+hat session start my-project --template rust
+# Persist a workspace's remembered template explicitly.
+hat workspaces update my-project --template python
+# Run a named workspace with the shortcut.
 hat ws --name my-project --template python
 ```
 
-> **Expected result:** each command selects the requested workspace/template and attaches to its session.
+> **Expected result:** `hat ws` selects the requested workspace/template and attaches to its session. `hat session start` always launches a fresh session and prints its ID without attaching. `hat workspaces update` persists the remembered template; a primary-config-enforced template refuses that update.
 
 `hat ws --rebuild` rebuilds the selected session image without Docker's layer cache before launch. Run a full image refresh about once a week in a **terminal**:
 

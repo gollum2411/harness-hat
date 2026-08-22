@@ -89,6 +89,24 @@ pub(crate) fn find_pending(
 ) -> Option<PendingApprovalRecord> {
     records.iter().find(|record| record.id() == id).cloned()
 }
+pub(crate) fn normalize_approval_id(raw: &str) -> std::result::Result<String, ApprovalCommandError> {
+    if raw.is_empty() || raw.len() > 4 || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ApprovalCommandError::new(
+            "invalid_id",
+            format!(
+                "invalid approval ID {raw:?}: approval IDs are one to four decimal digits"
+            ),
+        ));
+    }
+    let value = raw.parse::<u16>().map_err(|_| {
+        ApprovalCommandError::new(
+            "invalid_id",
+            format!("invalid approval ID {raw:?}: approval ID is outside 0000-9999"),
+        )
+    })?;
+    Ok(format!("{value:04}"))
+}
+
 
 pub(crate) fn decide(
     connection: &ControlConnection,
@@ -208,8 +226,9 @@ fn run_decision(
     validate_kind: bool,
 ) -> Result<()> {
     if validate_kind {
+        let lookup_id = normalize_approval_id(id).map_err(anyhow::Error::new)?;
         let approvals = fetch_pending(connection)?;
-        let approval = find_pending(&approvals, id)
+        let approval = find_pending(&approvals, &lookup_id)
             .ok_or_else(|| approval_not_found(&approvals, id))?;
         validate_trust_target(&approval).map_err(anyhow::Error::new)?;
     }
@@ -285,7 +304,7 @@ pub(crate) fn format_approval_inspect(approval: &PendingApprovalRecord) -> Strin
             timeout_secs,
         } => format!(
             "ID: {id}\nTYPE: hostdo\nWORKSPACE: {workspace}\nARGV: {}\nREASON: {}\nCWD: {cwd}\nIMAGE: {}\nTIMEOUT: {timeout_secs}s",
-            argv.join(" "),
+            format_argv(argv),
             reason.as_deref().unwrap_or("-"),
             image.as_deref().unwrap_or("-"),
         ),
@@ -293,6 +312,10 @@ pub(crate) fn format_approval_inspect(approval: &PendingApprovalRecord) -> Strin
             format!("ID: {id}\nTYPE: rules-change\nPATH: {path}")
         }
     }
+}
+
+fn format_argv(argv: &[String]) -> String {
+    serde_json::to_string(argv).expect("approval argv strings must serialize")
 }
 
 fn print_approvals_table(approvals: &[PendingApprovalRecord]) {
@@ -348,8 +371,53 @@ fn print_approvals_table(approvals: &[PendingApprovalRecord]) {
 mod tests {
     use super::{
         ApprovalPayload, ApprovalsPayload, Envelope, PendingApprovalRecord, PendingApprovalsResponse,
-        approval_not_found, format_approval_inspect, print_approvals_table, validate_trust_target,
+        approval_not_found, find_pending, format_approval_inspect, normalize_approval_id,
+        print_approvals_table, validate_trust_target,
     };
+    #[test]
+    fn approval_id_normalization_matches_daemon_forms() {
+        assert_eq!(normalize_approval_id("7").unwrap(), "0007");
+        assert_eq!(normalize_approval_id("0042").unwrap(), "0042");
+        assert_eq!(normalize_approval_id("9999").unwrap(), "9999");
+
+        let records = vec![PendingApprovalRecord::RulesChange {
+            id: "0007".to_string(),
+            path: "/tmp/harness-rules.toml".to_string(),
+        }];
+        assert_eq!(find_pending(&records, &normalize_approval_id("7").unwrap()), Some(records[0].clone()));
+    }
+
+    #[test]
+    fn invalid_approval_id_preserves_original_input() {
+        for raw in ["", "10000", "abcd", "７"] {
+            let error = normalize_approval_id(raw).expect_err("invalid approval ID");
+            assert_eq!(error.code, "invalid_id");
+            assert!(error.message.contains(raw), "{raw:?} missing from {}", error.message);
+        }
+    }
+
+    #[test]
+    fn hostdo_inspection_uses_an_explicit_argv_array() {
+        let argv = vec![
+            "cargo".to_string(),
+            "test --all".to_string(),
+            String::new(),
+            "say \"hi\"".to_string(),
+            "line\nbreak\tcontrol".to_string(),
+        ];
+        let approval = PendingApprovalRecord::Hostdo {
+            id: "host-2".to_string(),
+            workspace: "api".to_string(),
+            argv: argv.clone(),
+            reason: None,
+            cwd: "/workspace/api".to_string(),
+            image: None,
+            timeout_secs: 45,
+        };
+        let text = format_approval_inspect(&approval);
+        let expected = format!("ARGV: {}", serde_json::to_string(&argv).unwrap());
+        assert!(text.contains(&expected), "missing explicit argv array in {text:?}");
+    }
     #[test]
     fn empty_approval_table_is_supported() {
         print_approvals_table(&[]);

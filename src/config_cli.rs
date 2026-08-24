@@ -74,12 +74,13 @@ pub fn validate_path(path: &Path) -> Result<ValidationView> {
 }
 
 fn validate_references(path: &Path, config: &Config) -> Result<ValidationView> {
-    let global_rules = crate::rules::load_read_only(&config.manager.global_rules_file).with_context(|| {
-        format!(
-            "loading global rules file {}",
-            config.manager.global_rules_file.display()
-        )
-    })?;
+    let global_rules = crate::rules::load_read_only(&config.manager.global_rules_file)
+        .with_context(|| {
+            format!(
+                "loading global rules file {}",
+                config.manager.global_rules_file.display()
+            )
+        })?;
     let global_catalog = crate::templates::catalog_read_only(config, None)?;
     verify_template_reference(
         "global rules",
@@ -183,10 +184,8 @@ mod tests {
     use std::fs;
 
     fn temp_config() -> (tempfile::TempDir, PathBuf) {
-        let temp = tempfile::tempdir_in(
-            std::env::current_dir().expect("current directory"),
-        )
-        .expect("tempdir");
+        let temp = tempfile::tempdir_in(std::env::current_dir().expect("current directory"))
+            .expect("tempdir");
         let docker_dir = temp.path().join("docker");
         fs::create_dir(&docker_dir).expect("docker directory");
         let config = temp.path().join("harness-hat.toml");
@@ -239,8 +238,7 @@ mod tests {
     #[test]
     fn invalid_global_rules_are_rejected() {
         let (temp, path) = temp_config();
-        fs::write(temp.path().join("harness-rules.toml"), "version = [")
-            .expect("invalid rules");
+        fs::write(temp.path().join("harness-rules.toml"), "version = [").expect("invalid rules");
         assert!(validate_path(&path).is_err());
     }
 
@@ -310,7 +308,6 @@ mod tests {
         drop(_guard);
         result.expect("workspace-local validation must not panic");
     }
-
 
     #[test]
     fn remembered_template_must_exist_in_workspace_catalog() {

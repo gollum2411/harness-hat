@@ -191,7 +191,9 @@ fn run_docker_build(dockerfile: &Path, context: &Path, image: &str, no_cache: bo
 
 #[cfg(test)]
 mod tests {
-    use super::{BASE_IMAGE_TAG, build_commands_for, discover_templates, needs_base_build, select_templates};
+    use super::{
+        BASE_IMAGE_TAG, build_commands_for, discover_templates, needs_base_build, select_templates,
+    };
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 

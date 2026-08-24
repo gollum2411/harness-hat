@@ -19,7 +19,6 @@ fn set_workspace_template_preserves_existing_rules_and_sets_only_top_level_key()
     assert!(rendered.contains("domain=example.com"));
 }
 
-
 #[test]
 fn set_workspace_template_creates_missing_rules_document() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -27,7 +26,10 @@ fn set_workspace_template_creates_missing_rules_document() {
 
     set_workspace_template(&path, "rust").expect("set template");
 
-    assert_eq!(load(&path).expect("load rules").template.as_deref(), Some("rust"));
+    assert_eq!(
+        load(&path).expect("load rules").template.as_deref(),
+        Some("rust")
+    );
 }
 #[test]
 fn load_parses_network_rules_only() {

@@ -14,15 +14,14 @@
 
 pub mod activity;
 mod ansi;
-pub mod command_output;
-pub mod control_client;
-pub mod daemon_client;
 pub mod approvals;
 pub mod cli;
-pub mod session;
+pub mod command_output;
 pub mod config;
 pub mod config_cli;
 pub mod container;
+pub mod control_client;
+pub mod daemon_client;
 mod fs_util;
 pub mod init;
 pub mod manager;
@@ -35,6 +34,7 @@ pub mod rebuild;
 pub mod rules;
 pub mod server;
 pub mod service;
+pub mod session;
 pub mod shared_config;
 pub mod shell;
 pub mod state;

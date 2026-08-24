@@ -1,9 +1,9 @@
-use anyhow::{Context, Result};
-use serde::Serialize;
-use std::path::{Path, PathBuf};
 use crate::command_output::Envelope;
 use crate::config::{Config, WorkspaceConfig};
 use crate::session::SessionRecord;
+use anyhow::{Context, Result};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
 
 /// A stable, read-only description of one registered workspace.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -100,7 +100,12 @@ fn view_from_sessions(
         ),
         None => remembered_template
             .as_deref()
-            .map(|template| (Some(template.to_string()), Some("workspace_rules".to_string())))
+            .map(|template| {
+                (
+                    Some(template.to_string()),
+                    Some("workspace_rules".to_string()),
+                )
+            })
             .unwrap_or((None, None)),
     };
 
@@ -145,10 +150,7 @@ fn find_workspace<'a>(config: &'a Config, name: &str) -> Result<&'a WorkspaceCon
         .iter()
         .find(|workspace| workspace.name == name)
         .ok_or_else(|| {
-            workspace_error(
-                "not_found",
-                format!("workspace {name:?} is not registered"),
-            )
+            workspace_error("not_found", format!("workspace {name:?} is not registered"))
         })
 }
 
@@ -274,13 +276,16 @@ pub fn add(
 ) -> Result<WorkspaceView> {
     let mut config = crate::config::load_read_only(config_path)
         .with_context(|| format!("loading config {}", config_path.display()))?;
-    let canonical_path = path.canonicalize().with_context(|| {
-        format!("canonicalizing workspace path {}", path.display())
-    })?;
+    let canonical_path = path
+        .canonicalize()
+        .with_context(|| format!("canonicalizing workspace path {}", path.display()))?;
     if !canonical_path.is_dir() {
         return Err(workspace_error(
             "operation_failed",
-            format!("workspace path {} is not a directory", canonical_path.display()),
+            format!(
+                "workspace path {} is not a directory",
+                canonical_path.display()
+            ),
         ));
     }
     if config
@@ -290,7 +295,10 @@ pub fn add(
     {
         return Err(workspace_error(
             "already_exists",
-            format!("workspace path {} is already registered", canonical_path.display()),
+            format!(
+                "workspace path {} is already registered",
+                canonical_path.display()
+            ),
         ));
     }
     let workspace_name = name.unwrap_or_else(|| {
@@ -302,7 +310,10 @@ pub fn add(
         crate::workspace::dedupe_workspace_name(&config, base)
     });
     if workspace_name.trim().is_empty() {
-        return Err(workspace_error("operation_failed", "workspace name must not be empty"));
+        return Err(workspace_error(
+            "operation_failed",
+            "workspace name must not be empty",
+        ));
     }
     crate::config::reject_sensitive_workspace_path(&workspace_name, &canonical_path)?;
     if config
@@ -343,10 +354,8 @@ pub fn add(
             format!("staging workspace rules failed: {error}"),
         ));
     }
-    let sidebar_hotkey = crate::config::select_workspace_sidebar_hotkey(
-        &config.workspaces,
-        &workspace_name,
-    );
+    let sidebar_hotkey =
+        crate::config::select_workspace_sidebar_hotkey(&config.workspaces, &workspace_name);
     if let Err(error) = crate::new_project::append_project_block(
         config_path,
         &workspace_name,
@@ -384,10 +393,7 @@ pub fn update(config_path: &Path, name: &str, template: &str) -> Result<Workspac
         ));
     }
     let selected = resolve_template(&config, &workspace.canonical_path, template)?;
-    crate::rules::set_workspace_template(
-        &workspace_rules_path(&workspace),
-        &selected,
-    )?;
+    crate::rules::set_workspace_template(&workspace_rules_path(&workspace), &selected)?;
     finish_workspace_mutation(config_path, &config, name)
 }
 
@@ -432,9 +438,7 @@ pub fn remove(config_path: &Path, name: &str, stop_sessions: bool) -> Result<()>
         Ok(removed) => removed,
         Err(error) => {
             let message = if stopped > 0 {
-                format!(
-                    "sessions were stopped; workspace registration remains: {error}"
-                )
+                format!("sessions were stopped; workspace registration remains: {error}")
             } else {
                 error.to_string()
             };
@@ -518,7 +522,9 @@ pub fn run(command: crate::cli::WorkspacesCommand) -> Result<i32> {
         crate::cli::WorkspacesCommand::List { json } => {
             let workspaces = list(&config_path)?;
             if json {
-                crate::command_output::print_json(&Envelope::new(WorkspacesPayload { workspaces }))?;
+                crate::command_output::print_json(&Envelope::new(WorkspacesPayload {
+                    workspaces,
+                }))?;
             } else {
                 println!("{}", render_list(&workspaces));
             }
@@ -537,10 +543,7 @@ pub fn run(command: crate::cli::WorkspacesCommand) -> Result<i32> {
             template,
         } => {
             let workspace = add(&config_path, path, name, template)?;
-            println!(
-                "Added workspace {} at {}.",
-                workspace.name, workspace.path
-            );
+            println!("Added workspace {} at {}.", workspace.name, workspace.path);
         }
         crate::cli::WorkspacesCommand::Update { name, template } => {
             let workspace = update(&config_path, &name, &template)?;
@@ -587,8 +590,11 @@ mod tests {
         config
             .container_profiles
             .insert("python".to_string(), ContainerProfile::default());
-        fs::write(&config_path, toml::to_string(&config).expect("serialize config"))
-            .expect("write config");
+        fs::write(
+            &config_path,
+            toml::to_string(&config).expect("serialize config"),
+        )
+        .expect("write config");
         config_path
     }
 
@@ -621,11 +627,8 @@ mod tests {
         let workspace = workspace(&workspace_root, "api", Some("python"));
         let mut config = Config::default();
         config.workspaces = vec![workspace.clone()];
-        crate::rules::set_workspace_template(
-            &workspace_root.join("harness-rules.toml"),
-            "rust",
-        )
-        .expect("remember template");
+        crate::rules::set_workspace_template(&workspace_root.join("harness-rules.toml"), "rust")
+            .expect("remember template");
 
         let view = workspace_view_with_sessions(&config, &workspace, &[session("12", "api")])
             .expect("view");
@@ -635,7 +638,13 @@ mod tests {
         assert_eq!(view.remembered_template.as_deref(), Some("rust"));
         assert_eq!(view.effective_template.as_deref(), Some("python"));
         assert_eq!(view.template_source.as_deref(), Some("primary_config"));
-        assert_eq!(view.rules_path, workspace_root.join("harness-rules.toml").display().to_string());
+        assert_eq!(
+            view.rules_path,
+            workspace_root
+                .join("harness-rules.toml")
+                .display()
+                .to_string()
+        );
         assert_eq!(view.session_ids, vec!["12"]);
     }
 
@@ -646,22 +655,14 @@ mod tests {
         let other_root = root.path().join("other");
         fs::create_dir_all(&existing_root).expect("existing workspace");
         fs::create_dir_all(&other_root).expect("other workspace");
-        let config_path = write_config(
-            root.path(),
-            vec![workspace(&existing_root, "api", None)],
-        );
+        let config_path = write_config(root.path(), vec![workspace(&existing_root, "api", None)]);
 
         let duplicate_path = add(&config_path, existing_root.clone(), None, None)
             .expect_err("duplicate path must fail");
         assert!(duplicate_path.to_string().contains("already_exists"));
 
-        let duplicate_name = add(
-            &config_path,
-            other_root,
-            Some("api".to_string()),
-            None,
-        )
-        .expect_err("duplicate name must fail");
+        let duplicate_name = add(&config_path, other_root, Some("api".to_string()), None)
+            .expect_err("duplicate name must fail");
         assert!(duplicate_name.to_string().contains("already_exists"));
     }
 
@@ -696,7 +697,10 @@ mod tests {
         )
         .expect_err("malformed rules must reject add");
         assert!(error.to_string().contains("operation_failed"));
-        assert_eq!(fs::read_to_string(&config_path).expect("read config"), before);
+        assert_eq!(
+            fs::read_to_string(&config_path).expect("read config"),
+            before
+        );
 
         fs::write(&rules_path, "version = 1\n").expect("repair rules");
         let added = add(
@@ -707,7 +711,10 @@ mod tests {
         )
         .expect("retry add");
         assert_eq!(added.name, "api");
-        assert_eq!(crate::rules::load(&rules_path).unwrap().template.as_deref(), Some("rust"));
+        assert_eq!(
+            crate::rules::load(&rules_path).unwrap().template.as_deref(),
+            Some("rust")
+        );
     }
 
     #[test]
@@ -728,7 +735,10 @@ mod tests {
         )
         .expect_err("directory rules path must reject add");
         assert!(error.to_string().contains("operation_failed"));
-        assert_eq!(fs::read_to_string(&config_path).expect("read config"), before);
+        assert_eq!(
+            fs::read_to_string(&config_path).expect("read config"),
+            before
+        );
 
         fs::remove_dir(&rules_path).expect("remove rules directory");
         let added = add(
@@ -757,8 +767,11 @@ mod tests {
         let mut config = crate::config::load(&config_path).expect("load config");
         config.workspaces[0].template = None;
         config.containers.clear();
-        fs::write(&config_path, toml::to_string(&config).expect("serialize config"))
-            .expect("write config");
+        fs::write(
+            &config_path,
+            toml::to_string(&config).expect("serialize config"),
+        )
+        .expect("write config");
         let invalid = update(&config_path, "api", "missing").expect_err("invalid template");
         assert!(invalid.to_string().contains("not_found"));
     }
@@ -790,18 +803,12 @@ mod tests {
         let root = temp_root();
         let workspace_root = root.path().join("api");
         fs::create_dir_all(&workspace_root).expect("workspace");
-        let config_path = write_config(
-            root.path(),
-            vec![workspace(&workspace_root, "api", None)],
-        );
+        let config_path = write_config(root.path(), vec![workspace(&workspace_root, "api", None)]);
         let config = crate::config::load(&config_path).expect("load config");
 
-        let error = finish_workspace_mutation_with(
-            &config_path,
-            &config,
-            "api",
-            |_| Err(anyhow::anyhow!("refresh failed")),
-        )
+        let error = finish_workspace_mutation_with(&config_path, &config, "api", |_| {
+            Err(anyhow::anyhow!("refresh failed"))
+        })
         .expect_err("refresh failure must prevent view rebuild");
         assert!(error.to_string().contains("refresh failed"));
     }
@@ -819,8 +826,11 @@ mod tests {
         config.docker_dir = root.path().join("docker");
         fs::create_dir_all(&config.docker_dir).expect("docker dir");
         config.manager.global_rules_file = root.path().join("global-rules.toml");
-        fs::write(&config_path, toml::to_string(&config).expect("serialize config"))
-            .expect("write config");
+        fs::write(
+            &config_path,
+            toml::to_string(&config).expect("serialize config"),
+        )
+        .expect("write config");
         let config_before = fs::read(&config_path).expect("config before");
         assert!(
             crate::config::load_read_only(&config_path)

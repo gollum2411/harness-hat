@@ -23,29 +23,80 @@ fn top_level_help_is_resource_first_and_labels_shortcuts() {
     assert!(output.status.success(), "{}", stderr(&output));
     let help = stdout(&output);
 
-    for resource in ["config", "session", "workspaces", "template", "approval", "daemon"] {
-        assert!(help.contains(resource), "missing {resource} in help:\n{help}");
-    }
-    assert!(help.contains("Shortcuts"), "missing shortcut heading:\n{help}");
-    for shortcut in [
-        "ws", "workspace", "sh", "shell", "approvals", "rebuild", "restart", "install",
-        "uninstall", "init",
+    for resource in [
+        "config",
+        "session",
+        "workspaces",
+        "template",
+        "approval",
+        "daemon",
     ] {
-        assert!(help.contains(shortcut), "missing {shortcut} shortcut:\n{help}");
+        assert!(
+            help.contains(resource),
+            "missing {resource} in help:\n{help}"
+        );
     }
-    assert!(!help.contains("__dialog"), "internal dialog leaked into help:\n{help}");
+    assert!(
+        help.contains("Shortcuts"),
+        "missing shortcut heading:\n{help}"
+    );
+    for shortcut in [
+        "ws",
+        "workspace",
+        "sh",
+        "shell",
+        "approvals",
+        "rebuild",
+        "restart",
+        "install",
+        "uninstall",
+        "init",
+    ] {
+        assert!(
+            help.contains(shortcut),
+            "missing {shortcut} shortcut:\n{help}"
+        );
+    }
+    assert!(
+        !help.contains("__dialog"),
+        "internal dialog leaked into help:\n{help}"
+    );
 }
 
 #[test]
 fn bare_resources_show_nested_action_help_without_running_handlers() {
-    for resource in ["config", "session", "workspaces", "template", "approval", "daemon"] {
+    for resource in [
+        "config",
+        "session",
+        "workspaces",
+        "template",
+        "approval",
+        "daemon",
+    ] {
         let output = hat(&[resource]);
-        assert!(output.status.success(), "hat {resource} failed: {}", stderr(&output));
-        assert!(stderr(&output).is_empty(), "hat {resource} wrote stderr: {}", stderr(&output));
+        assert!(
+            output.status.success(),
+            "hat {resource} failed: {}",
+            stderr(&output)
+        );
+        assert!(
+            stderr(&output).is_empty(),
+            "hat {resource} wrote stderr: {}",
+            stderr(&output)
+        );
         let help = stdout(&output);
-        assert!(help.contains(&format!("Usage: hat {resource} <COMMAND>")), "{help}");
-        assert!(help.contains("Commands:"), "missing nested commands in {resource} help: {help}");
-        assert!(!help.contains("No running sessions."), "bare {resource} ran a handler: {help}");
+        assert!(
+            help.contains(&format!("Usage: hat {resource} <COMMAND>")),
+            "{help}"
+        );
+        assert!(
+            help.contains("Commands:"),
+            "missing nested commands in {resource} help: {help}"
+        );
+        assert!(
+            !help.contains("No running sessions."),
+            "bare {resource} ran a handler: {help}"
+        );
     }
 }
 
@@ -54,11 +105,19 @@ fn session_exec_requires_separator_and_dispatches_after_separator() {
     let missing = hat(&["session", "exec", "42", "echo", "hi"]);
     assert_eq!(missing.status.code(), Some(2), "{}", stdout(&missing));
     assert!(stderr(&missing).contains("--"), "{}", stderr(&missing));
-    assert!(stderr(&missing).to_ascii_lowercase().contains("separator"), "{}", stderr(&missing));
+    assert!(
+        stderr(&missing).to_ascii_lowercase().contains("separator"),
+        "{}",
+        stderr(&missing)
+    );
 
     let dispatched = hat(&["session", "exec", "42", "--", "echo", "hi"]);
     assert_ne!(dispatched.status.code(), Some(2), "{}", stderr(&dispatched));
-    assert!(!stderr(&dispatched).contains("unexpected argument"), "{}", stderr(&dispatched));
+    assert!(
+        !stderr(&dispatched).contains("unexpected argument"),
+        "{}",
+        stderr(&dispatched)
+    );
 }
 
 #[test]
@@ -96,7 +155,11 @@ fn json_is_limited_to_approved_read_commands() {
     for args in approved {
         let output = hat(args);
         assert!(output.status.success(), "{args:?}: {}", stderr(&output));
-        assert!(stdout(&output).contains("--json"), "{args:?}: {}", stdout(&output));
+        assert!(
+            stdout(&output).contains("--json"),
+            "{args:?}: {}",
+            stdout(&output)
+        );
     }
 
     let rejected = [
@@ -120,7 +183,11 @@ fn json_is_limited_to_approved_read_commands() {
     for args in rejected {
         let output = hat(args);
         assert!(output.status.success(), "{args:?}: {}", stderr(&output));
-        assert!(!stdout(&output).contains("--json"), "{args:?}: {}", stdout(&output));
+        assert!(
+            !stdout(&output).contains("--json"),
+            "{args:?}: {}",
+            stdout(&output)
+        );
     }
 }
 

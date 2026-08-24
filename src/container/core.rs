@@ -305,7 +305,10 @@ impl ContainerSession {
     fn canonical_session_commands(id: &str) -> [String; 4] {
         [
             format!("{} session attach {id}", crate::cli::COMMAND_NAME),
-            format!("{} session exec {id} -- <COMMAND...>", crate::cli::COMMAND_NAME),
+            format!(
+                "{} session exec {id} -- <COMMAND...>",
+                crate::cli::COMMAND_NAME
+            ),
             format!("{} session open {id} EDITOR", crate::cli::COMMAND_NAME),
             format!("{} session stop {id}", crate::cli::COMMAND_NAME),
         ]

@@ -18,7 +18,6 @@ const SYSTEMD_UNIT: &str = "harness-hat.service";
 #[cfg(target_os = "windows")]
 const WINDOWS_TASK: &str = "Harness Hat";
 
-
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
 pub struct InstallationStatus {
     pub installed: bool,
@@ -29,7 +28,10 @@ pub struct InstallationStatus {
 pub fn status() -> Result<InstallationStatus> {
     #[cfg(target_os = "macos")]
     {
-        return installation_status_from_definition(&launch_agent_path()?, parse_launchd_plist_mode);
+        return installation_status_from_definition(
+            &launch_agent_path()?,
+            parse_launchd_plist_mode,
+        );
     }
     #[cfg(target_os = "linux")]
     {
@@ -66,7 +68,9 @@ where
             installed: false,
             mode: None,
         }),
-        Err(error) => Err(error).with_context(|| format!("reading service definition {}", path.display())),
+        Err(error) => {
+            Err(error).with_context(|| format!("reading service definition {}", path.display()))
+        }
     }
 }
 
@@ -86,7 +90,7 @@ fn parse_systemd_unit_mode(contents: &str) -> Option<String> {
 fn parse_launchd_plist_mode(contents: &str) -> Option<String> {
     (contents.contains(&format!("<string>{LABEL}</string>"))
         && contents.contains("<key>ProgramArguments</key>"))
-        .then(|| "desktop".to_string())
+    .then(|| "desktop".to_string())
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -576,9 +580,16 @@ mod tests {
     #[test]
     fn systemd_definition_distinguishes_desktop_and_headless_modes() {
         let desktop = "[Service]\nExecStart=\"/usr/bin/hat-daemon\" --config /tmp/hat.toml\n";
-        let headless = "[Service]\nExecStart=\"/usr/bin/hat-daemon\" --config /tmp/hat.toml --headless\n";
-        assert_eq!(parse_systemd_unit_mode(desktop), Some("desktop".to_string()));
-        assert_eq!(parse_systemd_unit_mode(headless), Some("headless".to_string()));
+        let headless =
+            "[Service]\nExecStart=\"/usr/bin/hat-daemon\" --config /tmp/hat.toml --headless\n";
+        assert_eq!(
+            parse_systemd_unit_mode(desktop),
+            Some("desktop".to_string())
+        );
+        assert_eq!(
+            parse_systemd_unit_mode(headless),
+            Some("headless".to_string())
+        );
     }
 
     #[test]
@@ -587,7 +598,10 @@ mod tests {
             Path::new("/Applications/Harness & Hat/hat-daemon"),
             Path::new("/Users/me/.config/harness-hat.toml"),
         );
-        assert_eq!(parse_launchd_plist_mode(&plist), Some("desktop".to_string()));
+        assert_eq!(
+            parse_launchd_plist_mode(&plist),
+            Some("desktop".to_string())
+        );
     }
 
     #[test]

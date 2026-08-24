@@ -156,7 +156,10 @@ fn full_container_id(session: &SessionRecord) -> &str {
 }
 
 fn legacy_container_id(session: &SessionRecord) -> &str {
-    session.container_id.get(..12).unwrap_or(&session.container_id)
+    session
+        .container_id
+        .get(..12)
+        .unwrap_or(&session.container_id)
 }
 
 pub fn format_inspect(view: &SessionView) -> String {
@@ -266,9 +269,7 @@ pub fn find(id: &str) -> Result<SessionRecord> {
         0 => Err(anyhow::Error::new(SessionNotFound { id: wanted })),
         1 => Ok(matches.remove(0)),
         many => {
-            eprintln!(
-                "warning: {many} running sessions share id '{wanted}'; using the first"
-            );
+            eprintln!("warning: {many} running sessions share id '{wanted}'; using the first");
             Ok(matches.remove(0))
         }
     }
@@ -385,19 +386,12 @@ pub fn open(id: &str, editor: crate::cli::OpenEditor) -> Result<()> {
     open_session(id, editor, attached_container_uri(&session))
 }
 
-pub(crate) fn open_for_legacy(
-    id: &str,
-    editor: crate::cli::OpenEditor,
-) -> Result<()> {
+pub(crate) fn open_for_legacy(id: &str, editor: crate::cli::OpenEditor) -> Result<()> {
     let session = find_for_legacy(id)?;
     open_session(id, editor, legacy_attached_container_uri(&session))
 }
 
-fn open_session(
-    id: &str,
-    editor: crate::cli::OpenEditor,
-    uri: String,
-) -> Result<()> {
+fn open_session(id: &str, editor: crate::cli::OpenEditor, uri: String) -> Result<()> {
     let display = editor.display();
     let resolved = which::which(editor.binary()).with_context(|| {
         format!("editor `{display}` was not found on PATH — install it or provide a PATH wrapper")
@@ -439,9 +433,7 @@ fn require_stop_config_path(path: Option<std::path::PathBuf>) -> Result<std::pat
 
 pub fn stop(id: &str) -> Result<()> {
     let session = find(id)?;
-    let config_path = require_stop_config_path(
-        crate::manager::discover_default_config_path(),
-    )?;
+    let config_path = require_stop_config_path(crate::manager::discover_default_config_path())?;
     let config = crate::config::load(&config_path)?;
     let connection = ControlConnection::from_config(&config)?;
     let client = reqwest::blocking::Client::builder()
@@ -575,17 +567,21 @@ mod tests {
     fn canonical_list_text_has_columns_and_canonical_empty_message() {
         assert_eq!(format_list(&[]), "No running sessions.");
         let text = format_list(&[record("42")]);
-        assert!(text.lines().next().is_some_and(|line| line.contains("SESSION") && line.contains("CONTAINER") && line.contains("WORKSPACE") && line.contains("TEMPLATE")));
+        assert!(
+            text.lines()
+                .next()
+                .is_some_and(|line| line.contains("SESSION")
+                    && line.contains("CONTAINER")
+                    && line.contains("WORKSPACE")
+                    && line.contains("TEMPLATE"))
+        );
         assert!(text.contains("42"));
     }
 
     #[test]
     fn canonical_inspect_text_labels_every_field() {
-        let view = parse_inspect_output(
-            &record("42"),
-            "running\t2026-08-22T10:20:30Z\t/bin/bash",
-        )
-        .expect("inspect output");
+        let view = parse_inspect_output(&record("42"), "running\t2026-08-22T10:20:30Z\t/bin/bash")
+            .expect("inspect output");
         let text = format_inspect(&view);
         for label in [
             "SESSION:",
@@ -677,11 +673,8 @@ mod tests {
         )
         .expect("docker wrapper");
         let editor = bin.join("capture-editor");
-        fs::write(
-            &editor,
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\n",
-        )
-        .expect("editor wrapper");
+        fs::write(&editor, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\n")
+            .expect("editor wrapper");
         fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).expect("docker mode");
         fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).expect("editor mode");
 

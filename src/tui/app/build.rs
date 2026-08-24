@@ -1,7 +1,6 @@
 use super::*;
 
 impl App {
-
     pub(crate) fn start_docker_build(
         &mut self,
         label: &str,
@@ -110,7 +109,6 @@ impl App {
             self.build_scroll = self.build_scroll.saturating_add(1);
         }
     }
-
 
     pub fn dockerfile_stem_for_image(image: &str) -> String {
         let raw_name = image

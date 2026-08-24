@@ -408,9 +408,7 @@ global_rules_file = {}
 
         let raw = fs::read_to_string(&config_path).expect("read config");
         let value: toml::Value = toml::from_str(&raw).expect("parse appended config");
-        let workspaces = value["workspaces"]
-            .as_array()
-            .expect("workspaces array");
+        let workspaces = value["workspaces"].as_array().expect("workspaces array");
         assert_eq!(workspaces.len(), 1);
         assert_eq!(workspaces[0]["name"].as_str(), Some("proj"));
     }

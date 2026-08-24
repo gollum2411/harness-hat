@@ -603,8 +603,8 @@ mod tests {
         ApprovalCommand, Command, ConfigCommand, DaemonCommand, DialogCommand, SessionCommand,
         TemplateCommand, parse_from,
     };
-    use std::ffi::{OsStr, OsString};
     use clap::Parser;
+    use std::ffi::{OsStr, OsString};
     use std::path::PathBuf;
 
     fn argv(parts: &[&str]) -> Vec<OsString> {
@@ -666,20 +666,17 @@ mod tests {
         assert!(matches!(
             cli.command,
             Some(Command::Config {
-                command: ConfigCommand::Validate { path: None, json: true }
+                command: ConfigCommand::Validate {
+                    path: None,
+                    json: true
+                }
             })
         ));
     }
 
     #[test]
     fn config_validate_accepts_explicit_path() {
-        let cli = parse_from(argv(&[
-            "hat",
-            "config",
-            "validate",
-            "custom.toml",
-        ]))
-        .expect("parse");
+        let cli = parse_from(argv(&["hat", "config", "validate", "custom.toml"])).expect("parse");
         assert!(matches!(
             cli.command,
             Some(Command::Config {
@@ -733,8 +730,7 @@ mod tests {
 
     #[test]
     fn session_inspect_parses_id_and_json_flag() {
-        let cli = parse_from(argv(&["hat", "session", "inspect", "42", "--json"]))
-            .expect("parse");
+        let cli = parse_from(argv(&["hat", "session", "inspect", "42", "--json"])).expect("parse");
         assert!(matches!(
             cli.command,
             Some(Command::Session {
@@ -792,8 +788,15 @@ mod tests {
     }
     #[test]
     fn session_start_parses_workspace_and_template() {
-        let cli = parse_from(argv(&["hat", "session", "start", "api", "--template", "rust"]))
-            .expect("parse");
+        let cli = parse_from(argv(&[
+            "hat",
+            "session",
+            "start",
+            "api",
+            "--template",
+            "rust",
+        ]))
+        .expect("parse");
         assert!(matches!(
             cli.command,
             Some(Command::Session {
@@ -801,7 +804,6 @@ mod tests {
             }) if workspace == "api" && template.as_deref() == Some("rust")
         ));
     }
-
 
     #[test]
     fn workspace_list_remains_legacy_command_with_trailing_args() {
@@ -829,8 +831,8 @@ mod tests {
 
     #[test]
     fn workspaces_inspect_parses_name_and_json_flag() {
-        let cli = parse_from(argv(&["hat", "workspaces", "inspect", "api", "--json"]))
-            .expect("parse");
+        let cli =
+            parse_from(argv(&["hat", "workspaces", "inspect", "api", "--json"])).expect("parse");
         assert!(matches!(
             cli.command,
             Some(Command::Workspaces {
@@ -879,7 +881,10 @@ mod tests {
                 command: super::WorkspacesCommand::Update { name, template }
             }) if name == "api" && template == "python"
         ));
-        assert!(super::CliOptions::try_parse_from(argv(&["hat", "workspaces", "update", "api"])).is_err());
+        assert!(
+            super::CliOptions::try_parse_from(argv(&["hat", "workspaces", "update", "api"]))
+                .is_err()
+        );
     }
 
     #[test]
@@ -916,16 +921,21 @@ mod tests {
             };
             assert_eq!(
                 trailing,
-                args[2..].iter().map(|arg| OsString::from(arg)).collect::<Vec<_>>()
+                args[2..]
+                    .iter()
+                    .map(|arg| OsString::from(arg))
+                    .collect::<Vec<_>>()
             );
         }
     }
     #[test]
     fn legacy_compatibility_matrix_preserves_variants_and_fields() {
-        assert!(parse_from(argv(&["hat"]))
-            .expect("bare hat")
-            .command
-            .is_none());
+        assert!(
+            parse_from(argv(&["hat"]))
+                .expect("bare hat")
+                .command
+                .is_none()
+        );
 
         for spelling in ["sh", "shell"] {
             let cli = parse_from(argv(&["hat", spelling])).expect("session list shortcut");
@@ -980,8 +990,7 @@ mod tests {
             }) if id == "42" && args.is_empty() && editor.binary() == OsStr::new("codium")
         ));
 
-        let cli = parse_from(argv(&["hat", "sh", "42", "--kill"]))
-            .expect("session stop shortcut");
+        let cli = parse_from(argv(&["hat", "sh", "42", "--kill"])).expect("session stop shortcut");
         assert!(matches!(
             cli.command,
             Some(Command::Shell {
@@ -1022,15 +1031,14 @@ mod tests {
             ));
         }
 
-        let cli = parse_from(argv(&["hat", "ws", "--list"]))
-            .expect("workspace list shortcut");
+        let cli = parse_from(argv(&["hat", "ws", "--list"])).expect("workspace list shortcut");
         assert!(matches!(
             cli.command,
             Some(Command::Workspace { list: true, ref args, .. }) if args.is_empty()
         ));
 
-        let cli = parse_from(argv(&["hat", "approvals", "list"]))
-            .expect("plural approval list shortcut");
+        let cli =
+            parse_from(argv(&["hat", "approvals", "list"])).expect("plural approval list shortcut");
         assert!(matches!(
             cli.command,
             Some(Command::Approvals {
@@ -1062,15 +1070,17 @@ mod tests {
             }) if id == "17"
         ));
 
-        let cli = parse_from(argv(&["hat", "rebuild", "--no-cache", "rust"]))
-            .expect("rebuild shortcut");
+        let cli =
+            parse_from(argv(&["hat", "rebuild", "--no-cache", "rust"])).expect("rebuild shortcut");
         assert!(matches!(
             cli.command,
             Some(Command::Rebuild { no_cache: true, templates })
                 if templates == vec!["rust".to_string()]
         ));
         assert!(matches!(
-            parse_from(argv(&["hat", "restart"])).expect("restart shortcut").command,
+            parse_from(argv(&["hat", "restart"]))
+                .expect("restart shortcut")
+                .command,
             Some(Command::Restart)
         ));
         assert!(matches!(
@@ -1085,14 +1095,12 @@ mod tests {
                 .command,
             Some(Command::Uninstall)
         ));
-        let cli = parse_from(argv(&["hat", "init", "custom.toml"]))
-            .expect("config init shortcut");
+        let cli = parse_from(argv(&["hat", "init", "custom.toml"])).expect("config init shortcut");
         assert!(matches!(
             cli.command,
             Some(Command::Init { path: Some(path) }) if path == PathBuf::from("custom.toml")
         ));
     }
-
 
     #[test]
     fn nested_open_action_accepts_any_single_executable_name() {
@@ -1435,8 +1443,8 @@ mod tests {
             }) if id == "42"
         ));
 
-        let deny = parse_from(argv(&["hat", "approval", "deny", "0042"]))
-            .expect("parse canonical deny");
+        let deny =
+            parse_from(argv(&["hat", "approval", "deny", "0042"])).expect("parse canonical deny");
         assert!(matches!(
             deny.command,
             Some(Command::Approval {
@@ -1444,8 +1452,8 @@ mod tests {
             }) if id == "0042"
         ));
 
-        let trust = parse_from(argv(&["hat", "approval", "trust", "7"]))
-            .expect("parse canonical trust");
+        let trust =
+            parse_from(argv(&["hat", "approval", "trust", "7"])).expect("parse canonical trust");
         assert!(matches!(
             trust.command,
             Some(Command::Approval {

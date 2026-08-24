@@ -94,12 +94,8 @@ pub(crate) struct Session {
 /// in docker's natural order (newest first), so callers wanting most-recent
 /// behavior can take the first element.
 pub(crate) fn running_sessions() -> Result<Vec<Session>> {
-    crate::session::running_for_legacy().map(|sessions| {
-        sessions
-            .into_iter()
-            .map(session_from_record)
-            .collect()
-    })
+    crate::session::running_for_legacy()
+        .map(|sessions| sessions.into_iter().map(session_from_record).collect())
 }
 
 #[cfg(test)]

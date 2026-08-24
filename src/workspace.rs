@@ -43,10 +43,20 @@ pub struct StartedSession {
 /// Structured failures used by the canonical session-start renderer.
 #[derive(Debug)]
 pub enum StartSessionFailure {
-    WorkspaceNotFound { name: String, available: Vec<String> },
-    TemplateNotFound { name: String, available: Vec<String> },
-    DaemonUnavailable { message: String },
-    OperationFailed { message: String },
+    WorkspaceNotFound {
+        name: String,
+        available: Vec<String>,
+    },
+    TemplateNotFound {
+        name: String,
+        available: Vec<String>,
+    },
+    DaemonUnavailable {
+        message: String,
+    },
+    OperationFailed {
+        message: String,
+    },
 }
 
 impl std::fmt::Display for StartSessionFailure {
@@ -70,7 +80,6 @@ impl std::fmt::Display for StartSessionFailure {
 }
 
 impl std::error::Error for StartSessionFailure {}
-
 
 /// Entry point for workspace/session launch. `explicit_config` is reserved for
 /// the daemon-attached client so it uses the service's exact config.
@@ -267,13 +276,11 @@ fn start_registered_session_with_prompt(
     let config_path = request
         .explicit_config
         .or_else(crate::manager::discover_default_config_path)
-        .ok_or_else(|| {
-            StartSessionFailure::DaemonUnavailable {
-                message: format!(
-                    "no harness-hat config available; run `{} init` to create one",
-                    crate::cli::COMMAND_NAME
-                ),
-            }
+        .ok_or_else(|| StartSessionFailure::DaemonUnavailable {
+            message: format!(
+                "no harness-hat config available; run `{} init` to create one",
+                crate::cli::COMMAND_NAME
+            ),
         })?;
     let config = crate::config::load(&config_path).map_err(|error| {
         StartSessionFailure::OperationFailed {
@@ -285,15 +292,13 @@ fn start_registered_session_with_prompt(
         .iter()
         .find(|workspace| workspace.name == request.workspace_name)
         .cloned()
-        .ok_or_else(|| {
-            StartSessionFailure::WorkspaceNotFound {
-                name: request.workspace_name.clone(),
-                available: config
-                    .workspaces
-                    .iter()
-                    .map(|workspace| workspace.name.clone())
-                    .collect(),
-            }
+        .ok_or_else(|| StartSessionFailure::WorkspaceNotFound {
+            name: request.workspace_name.clone(),
+            available: config
+                .workspaces
+                .iter()
+                .map(|workspace| workspace.name.clone())
+                .collect(),
         })?;
     let template = resolve_template_for_workspace(
         &config,
@@ -323,10 +328,7 @@ fn start_registered_session_with_prompt(
     let terminal_env = crate::shell::shell_exec_env_pairs_with_passthrough(
         env_passthrough_for_template(&config, &template),
     );
-    let launch_cwd = request
-        .launch_cwd
-        .as_deref()
-        .and_then(|path| path.to_str());
+    let launch_cwd = request.launch_cwd.as_deref().and_then(|path| path.to_str());
     let response = post_launch(
         &connection,
         &workspace.name,
@@ -480,7 +482,6 @@ fn workspace_rules_path(workspace_path: &Path) -> PathBuf {
     workspace_path.join("harness-rules.toml")
 }
 
-
 #[cfg(test)]
 fn resolve_registered_template(
     config_path: &Path,
@@ -526,14 +527,13 @@ fn resolve_template_for_workspace(
     let selected = choose_template_from_config(
         config,
         &workspace.canonical_path,
-        template_override.or(workspace.template.as_deref()).or(remembered),
+        template_override
+            .or(workspace.template.as_deref())
+            .or(remembered),
         prompt_to_stderr,
         legacy_diagnostics,
     )?;
-    if persist_template
-        && workspace.template.is_none()
-        && remembered != Some(selected.as_str())
-    {
+    if persist_template && workspace.template.is_none() && remembered != Some(selected.as_str()) {
         crate::rules::set_workspace_template(&rules_path, &selected)?;
     }
     Ok(selected)
@@ -551,10 +551,11 @@ fn choose_template_from_config(
         &config.defaults.containers,
         &config.containers,
     )
-    .map_err(|error| {
-        StartSessionFailure::OperationFailed {
-            message: format!("failed to scan {} templates: {error}", workspace_path.display()),
-        }
+    .map_err(|error| StartSessionFailure::OperationFailed {
+        message: format!(
+            "failed to scan {} templates: {error}",
+            workspace_path.display()
+        ),
     })?;
     if let Some(name) = effective_override {
         let name = name.trim();
@@ -609,9 +610,6 @@ fn choose_template_from_config(
     }
     prompt_for_template(&templates, prompt_to_stderr)
 }
-
-
-
 
 /// Dedupe a candidate workspace name against `config.workspaces` by appending
 /// `-2`, `-3`, … until a free slot is found. Mirrors what users would write by
@@ -736,7 +734,6 @@ fn env_passthrough_for_template<'a>(config: &'a Config, template: &str) -> &'a [
 }
 
 // ── Template picker ─────────────────────────────────────────────────────────
-
 
 fn prompt_for_template(containers: &[ContainerDef], launch_only: bool) -> Result<String> {
     let mut prompt: Box<dyn Write> = if launch_only {
@@ -1082,12 +1079,14 @@ mod tests {
         let mut config = Config::default();
         config.docker_dir = dir.to_path_buf();
         config.workspaces = vec![workspace];
-        config
-            .container_profiles
-            .insert("rust".to_string(), crate::config::ContainerProfile::default());
-        config
-            .container_profiles
-            .insert("python".to_string(), crate::config::ContainerProfile::default());
+        config.container_profiles.insert(
+            "rust".to_string(),
+            crate::config::ContainerProfile::default(),
+        );
+        config.container_profiles.insert(
+            "python".to_string(),
+            crate::config::ContainerProfile::default(),
+        );
         std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
         path
     }
@@ -1106,13 +1105,8 @@ mod tests {
         let rules_path = workspace_rules_path(&workspace_path);
         crate::rules::set_workspace_template(&rules_path, "rust").unwrap();
 
-        let selected = resolve_registered_template(
-            &config_path,
-            "api",
-            Some("rust"),
-            false,
-        )
-        .unwrap();
+        let selected =
+            resolve_registered_template(&config_path, "api", Some("rust"), false).unwrap();
         assert_eq!(selected, "rust");
     }
 
@@ -1124,12 +1118,20 @@ mod tests {
             .unwrap();
         let workspace_path = dir.path().join("api");
         std::fs::create_dir_all(&workspace_path).unwrap();
-        let config_path = test_config_file(dir.path(), workspace("api", workspace_path.to_str().unwrap()));
+        let config_path = test_config_file(
+            dir.path(),
+            workspace("api", workspace_path.to_str().unwrap()),
+        );
         let rules_path = workspace_rules_path(&workspace_path);
-        std::fs::write(&rules_path, "# preserved\ntemplate = \"rust\"\nextra = true\n").unwrap();
+        std::fs::write(
+            &rules_path,
+            "# preserved\ntemplate = \"rust\"\nextra = true\n",
+        )
+        .unwrap();
         let before = std::fs::read(&rules_path).unwrap();
 
-        let selected = resolve_registered_template(&config_path, "api", Some("python"), false).unwrap();
+        let selected =
+            resolve_registered_template(&config_path, "api", Some("python"), false).unwrap();
         assert_eq!(selected, "python");
         assert_eq!(std::fs::read(&rules_path).unwrap(), before);
     }
@@ -1142,14 +1144,29 @@ mod tests {
             .unwrap();
         let workspace_path = dir.path().join("api");
         std::fs::create_dir_all(&workspace_path).unwrap();
-        let config_path = test_config_file(dir.path(), workspace("api", workspace_path.to_str().unwrap()));
+        let config_path = test_config_file(
+            dir.path(),
+            workspace("api", workspace_path.to_str().unwrap()),
+        );
         let rules_path = workspace_rules_path(&workspace_path);
-        std::fs::write(&rules_path, "# preserved\ntemplate = \"rust\"\nextra = true\n").unwrap();
+        std::fs::write(
+            &rules_path,
+            "# preserved\ntemplate = \"rust\"\nextra = true\n",
+        )
+        .unwrap();
 
-        let selected = resolve_registered_template(&config_path, "api", Some("python"), true).unwrap();
+        let selected =
+            resolve_registered_template(&config_path, "api", Some("python"), true).unwrap();
         assert_eq!(selected, "python");
-        assert_eq!(crate::rules::load(&rules_path).unwrap().template.as_deref(), Some("python"));
-        assert!(std::fs::read_to_string(&rules_path).unwrap().contains("extra = true"));
+        assert_eq!(
+            crate::rules::load(&rules_path).unwrap().template.as_deref(),
+            Some("python")
+        );
+        assert!(
+            std::fs::read_to_string(&rules_path)
+                .unwrap()
+                .contains("extra = true")
+        );
     }
 
     #[test]
@@ -1186,8 +1203,10 @@ mod tests {
             .unwrap();
         let workspace_path = dir.path().join("api");
         std::fs::create_dir_all(&workspace_path).unwrap();
-        let config_path =
-            test_config_file(dir.path(), workspace("api", workspace_path.to_str().unwrap()));
+        let config_path = test_config_file(
+            dir.path(),
+            workspace("api", workspace_path.to_str().unwrap()),
+        );
         let error = resolve_registered_template(&config_path, "api", None, false).unwrap_err();
         let text = error.to_string();
         assert!(text.contains("not a TTY") || text.contains("non-interactive"));
@@ -1195,7 +1214,6 @@ mod tests {
         assert!(text.contains("python"));
         assert!(text.contains("--template"));
     }
-
 
     #[test]
     fn legacy_unknown_template_error_keeps_original_diagnostic() {
@@ -1216,8 +1234,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::default();
 
-        let error = choose_template_from_config(&config, dir.path(), None, true, true)
-            .unwrap_err();
+        let error = choose_template_from_config(&config, dir.path(), None, true, true).unwrap_err();
         assert_eq!(
             error.to_string(),
             "config has no [container_profiles.*] entries — add at least one before launching"

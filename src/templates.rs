@@ -73,7 +73,10 @@ fn template_error(code: &'static str, message: impl Into<String>) -> anyhow::Err
 /// Resolve the canonical template catalog. Without a workspace this contains
 /// only configured profiles. With a workspace it delegates all precedence,
 /// local discovery, and naming behavior to the config resolver used by launch.
-pub fn catalog(config: &Config, workspace: Option<&WorkspaceConfig>) -> Result<Vec<TemplateRecord>> {
+pub fn catalog(
+    config: &Config,
+    workspace: Option<&WorkspaceConfig>,
+) -> Result<Vec<TemplateRecord>> {
     catalog_with_state(config, workspace, true)
 }
 
@@ -93,11 +96,13 @@ fn catalog_with_state(
 ) -> Result<Vec<TemplateRecord>> {
     let configured_count = config.containers.len();
     let containers = match workspace {
-        Some(workspace) if create_state_dir => crate::config::resolve_workspace_container_templates(
-            &workspace.canonical_path,
-            &config.defaults.containers,
-            &config.containers,
-        )?,
+        Some(workspace) if create_state_dir => {
+            crate::config::resolve_workspace_container_templates(
+                &workspace.canonical_path,
+                &config.defaults.containers,
+                &config.containers,
+            )?
+        }
         Some(workspace) => crate::config::resolve_workspace_container_templates_read_only(
             &workspace.canonical_path,
             &config.defaults.containers,
@@ -122,10 +127,11 @@ fn catalog_with_state(
 }
 
 fn view_for_container(config: &Config, container: &ContainerDef, source: &str) -> TemplateView {
-    let dockerfile = container
-        .dockerfile_path
-        .clone()
-        .unwrap_or_else(|| config.docker_dir.join(format!("{}.dockerfile", container.image_stem)));
+    let dockerfile = container.dockerfile_path.clone().unwrap_or_else(|| {
+        config
+            .docker_dir
+            .join(format!("{}.dockerfile", container.image_stem))
+    });
     let mut env_names = container.env.keys().cloned().collect::<Vec<_>>();
     env_names.sort();
     let mut passthrough_env_names = container.env_passthrough.clone();
@@ -195,10 +201,7 @@ pub fn select_templates<'a>(
 /// Find an exact workspace name before invoking the catalog resolver. This is
 /// important because local discovery can be expensive and must never turn a
 /// misspelled workspace name into a scan of an unintended directory.
-pub fn workspace_by_name<'a>(
-    config: &'a Config,
-    name: &str,
-) -> Result<&'a WorkspaceConfig> {
+pub fn workspace_by_name<'a>(config: &'a Config, name: &str) -> Result<&'a WorkspaceConfig> {
     config
         .workspaces
         .iter()
@@ -329,9 +332,7 @@ pub fn run(command: crate::cli::TemplateCommand) -> Result<i32> {
                         .join(", ");
                     template_error(
                         "not_found",
-                        format!(
-                            "unknown template '{name}'; available templates: {available}"
-                        ),
+                        format!("unknown template '{name}'; available templates: {available}"),
                     )
                 })?;
             if json {
@@ -366,11 +367,7 @@ pub fn run(command: crate::cli::TemplateCommand) -> Result<i32> {
     Ok(0)
 }
 
-fn build_selected(
-    config: &Config,
-    selected: &[&TemplateRecord],
-    no_cache: bool,
-) -> Result<()> {
+fn build_selected(config: &Config, selected: &[&TemplateRecord], no_cache: bool) -> Result<()> {
     let requires_base = selected
         .iter()
         .any(|record| record.container.image != crate::rebuild::BASE_IMAGE_TAG);
@@ -392,15 +389,11 @@ fn build_selected(
     let mut base_built = false;
     let mut failures = Vec::new();
     for record in selected {
-        let dockerfile = record
-            .container
-            .dockerfile_path
-            .clone()
-            .unwrap_or_else(|| {
-                config
-                    .docker_dir
-                    .join(format!("{}.dockerfile", record.container.image_stem))
-            });
+        let dockerfile = record.container.dockerfile_path.clone().unwrap_or_else(|| {
+            config
+                .docker_dir
+                .join(format!("{}.dockerfile", record.container.image_stem))
+        });
         let context = dockerfile.parent().unwrap_or(config.docker_dir.as_path());
         let (template_command, maybe_base_command) = crate::rebuild::build_commands_for(
             &dockerfile,
@@ -607,8 +600,8 @@ mod tests {
 
         let config = config(root.path());
         let workspace = workspace(root.path());
-        let records = with_temp_home(root.path(), || catalog(&config, Some(&workspace)))
-            .expect("catalog");
+        let records =
+            with_temp_home(root.path(), || catalog(&config, Some(&workspace))).expect("catalog");
         let names = records
             .iter()
             .map(|record| record.view.name.as_str())
@@ -688,7 +681,11 @@ mod tests {
         let records = catalog(&config, None).expect("catalog");
         let selected = select_templates(
             &records,
-            &["python".to_string(), "rust".to_string(), "python".to_string()],
+            &[
+                "python".to_string(),
+                "rust".to_string(),
+                "python".to_string(),
+            ],
             false,
         )
         .expect("select names");

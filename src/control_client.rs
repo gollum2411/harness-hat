@@ -25,10 +25,7 @@ impl ControlConnection {
         }
 
         let host = format_control_host(&config.defaults.control.server_host);
-        let base_url = format!(
-            "http://{host}:{}",
-            config.defaults.control.server_port
-        );
+        let base_url = format!("http://{host}:{}", config.defaults.control.server_port);
         Ok(Self { base_url, token })
     }
 
@@ -84,8 +81,7 @@ mod tests {
     #[test]
     fn control_connection_trims_token_and_formats_ipv4_and_ipv6_urls() {
         let temp = tempdir().expect("temporary directory");
-        fs::write(temp.path().join("token"), "  daemon-token\n\t")
-            .expect("write token");
+        fs::write(temp.path().join("token"), "  daemon-token\n\t").expect("write token");
 
         let mut config = Config::default();
         config.logging.log_dir = temp.path().to_path_buf();

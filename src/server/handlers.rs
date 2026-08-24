@@ -586,7 +586,6 @@ pub struct ServerState {
     pub runtime_info: DaemonRuntimeInfo,
 }
 
-
 /// A frame request from the foreground `hat` terminal. The daemon owns the
 /// real App; the client only supplies terminal input and displays its frames.
 pub struct TuiFrameItem {
@@ -1802,7 +1801,10 @@ mod tests {
         assert_eq!(item.container_id, "container");
         let sender = item.response_tx.expect("stop response sender");
         assert!(sender.send(ContainerStopDecision::Stopped).is_ok());
-        assert_eq!(task.await.expect("stop handler task").status(), StatusCode::OK);
+        assert_eq!(
+            task.await.expect("stop handler task").status(),
+            StatusCode::OK
+        );
         assert!(stop_rx.try_recv().is_err());
     }
 

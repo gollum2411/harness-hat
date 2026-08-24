@@ -362,12 +362,7 @@ pub(crate) fn resolve_workspace_container_templates(
     defaults: &crate::config::ContainerDefaults,
     configured: &[crate::config::ContainerDef],
 ) -> Result<Vec<crate::config::ContainerDef>> {
-    resolve_workspace_container_templates_with_state(
-        workspace_path,
-        defaults,
-        configured,
-        true,
-    )
+    resolve_workspace_container_templates_with_state(workspace_path, defaults, configured, true)
 }
 
 /// Resolve workspace-local templates without creating or chmod'ing persistent
@@ -377,12 +372,7 @@ pub(crate) fn resolve_workspace_container_templates_read_only(
     defaults: &crate::config::ContainerDefaults,
     configured: &[crate::config::ContainerDef],
 ) -> Result<Vec<crate::config::ContainerDef>> {
-    resolve_workspace_container_templates_with_state(
-        workspace_path,
-        defaults,
-        configured,
-        false,
-    )
+    resolve_workspace_container_templates_with_state(workspace_path, defaults, configured, false)
 }
 
 fn resolve_workspace_container_templates_with_state(
@@ -1182,7 +1172,10 @@ mod read_only_tests {
         let config = load_read_only(&config_path).expect("read-only load");
 
         assert!(config.logging.instance_id.is_none());
-        assert_eq!(std::fs::read(&config_path).expect("config bytes"), before_bytes);
+        assert_eq!(
+            std::fs::read(&config_path).expect("config bytes"),
+            before_bytes
+        );
         let after_meta = std::fs::metadata(&config_path).expect("config metadata");
         assert_eq!(after_meta.len(), before_meta.len());
         assert_eq!(after_meta.permissions(), before_meta.permissions());

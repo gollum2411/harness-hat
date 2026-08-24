@@ -43,7 +43,6 @@ impl std::fmt::Display for ApprovalCommandError {
 
 impl std::error::Error for ApprovalCommandError {}
 
-
 pub fn run(command: ApprovalCommand) -> Result<()> {
     run_legacy(command)
 }
@@ -88,16 +87,19 @@ pub(crate) fn find_pending(
     id: &str,
 ) -> Option<PendingApprovalRecord> {
     let lookup_id = normalize_approval_id(id).unwrap_or_else(|_| id.to_string());
-    records.iter().find(|record| record.id() == lookup_id).cloned()
+    records
+        .iter()
+        .find(|record| record.id() == lookup_id)
+        .cloned()
 }
 
-pub(crate) fn normalize_approval_id(raw: &str) -> std::result::Result<String, ApprovalCommandError> {
+pub(crate) fn normalize_approval_id(
+    raw: &str,
+) -> std::result::Result<String, ApprovalCommandError> {
     if raw.is_empty() || raw.len() > 4 || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(ApprovalCommandError::new(
             "invalid_id",
-            format!(
-                "invalid approval ID {raw:?}: approval IDs are one to four decimal digits"
-            ),
+            format!("invalid approval ID {raw:?}: approval IDs are one to four decimal digits"),
         ));
     }
     let value = raw.parse::<u16>().map_err(|_| {
@@ -299,7 +301,8 @@ pub(crate) fn format_approval_inspect(approval: &PendingApprovalRecord) -> Strin
         } => format!(
             "ID: {id}\nTYPE: network\nWORKSPACE: {}\nMETHOD: {method}\nHOST: {host}\nPORT: {}\nPATH: {path}",
             workspace.as_deref().unwrap_or("-"),
-            port.map(|value| value.to_string()).unwrap_or_else(|| "-".to_string()),
+            port.map(|value| value.to_string())
+                .unwrap_or_else(|| "-".to_string()),
         ),
         PendingApprovalRecord::Hostdo {
             id,
@@ -377,9 +380,10 @@ fn print_approvals_table(approvals: &[PendingApprovalRecord]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ApprovalPayload, ApprovalsPayload, Envelope, PendingApprovalRecord, PendingApprovalsResponse,
-        approval_not_found, find_pending, find_pending_for_inspect, format_approval_inspect,
-        normalize_approval_id, print_approvals_table, validate_trust_target,
+        ApprovalPayload, ApprovalsPayload, Envelope, PendingApprovalRecord,
+        PendingApprovalsResponse, approval_not_found, find_pending, find_pending_for_inspect,
+        format_approval_inspect, normalize_approval_id, print_approvals_table,
+        validate_trust_target,
     };
     #[test]
     fn approval_id_normalization_matches_daemon_forms() {
@@ -391,7 +395,10 @@ mod tests {
             id: "0007".to_string(),
             path: "/tmp/harness-rules.toml".to_string(),
         }];
-        assert_eq!(find_pending(&records, &normalize_approval_id("7").unwrap()), Some(records[0].clone()));
+        assert_eq!(
+            find_pending(&records, &normalize_approval_id("7").unwrap()),
+            Some(records[0].clone())
+        );
     }
 
     #[test]
@@ -399,7 +406,11 @@ mod tests {
         for raw in ["", "10000", "abcd", "７"] {
             let error = normalize_approval_id(raw).expect_err("invalid approval ID");
             assert_eq!(error.code, "invalid_id");
-            assert!(error.message.contains(raw), "{raw:?} missing from {}", error.message);
+            assert!(
+                error.message.contains(raw),
+                "{raw:?} missing from {}",
+                error.message
+            );
         }
     }
 
@@ -423,7 +434,10 @@ mod tests {
         };
         let text = format_approval_inspect(&approval);
         let expected = format!("ARGV: {}", serde_json::to_string(&argv).unwrap());
-        assert!(text.contains(&expected), "missing explicit argv array in {text:?}");
+        assert!(
+            text.contains(&expected),
+            "missing explicit argv array in {text:?}"
+        );
     }
     #[test]
     fn empty_approval_table_is_supported() {
@@ -506,10 +520,8 @@ mod tests {
             })
         );
 
-        let legacy = serde_json::to_value(PendingApprovalsResponse {
-            approvals: records,
-        })
-        .expect("serialize legacy list");
+        let legacy = serde_json::to_value(PendingApprovalsResponse { approvals: records })
+            .expect("serialize legacy list");
         assert!(legacy.get("schema_version").is_none());
         assert!(legacy.get("approvals").is_some());
     }
@@ -556,10 +568,17 @@ mod tests {
         for raw in ["", "10000", "abcd"] {
             let error = find_pending_for_inspect(&records, raw).expect_err("invalid selector");
             assert_eq!(error.code, "invalid_id");
-            assert!(error.message.contains(raw), "{raw:?} missing from {}", error.message);
+            assert!(
+                error.message.contains(raw),
+                "{raw:?} missing from {}",
+                error.message
+            );
         }
         let not_found = find_pending_for_inspect(&records, "7").expect_err("missing selector");
         assert_eq!(not_found.code, "not_found");
-        assert_eq!(not_found.message, "approval 7 is not pending (available: 0042)");
+        assert_eq!(
+            not_found.message,
+            "approval 7 is not pending (available: 0042)"
+        );
     }
 }

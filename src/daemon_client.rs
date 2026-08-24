@@ -188,7 +188,6 @@ pub fn reload() -> Result<DaemonRestartResponse> {
     Ok(response)
 }
 
-
 /// Shared authenticated reload operation used by both canonical and legacy adapters.
 pub(crate) fn reload_config(config: &Config) -> Result<DaemonRestartResponse> {
     let connection = ControlConnection::from_config(config)
@@ -268,7 +267,9 @@ fn probe_manager(connection: &ControlConnection) -> Result<()> {
         .send()
         .context("connecting to manager")?;
     let status = response.status();
-    let body = response.bytes().context("reading manager health response")?;
+    let body = response
+        .bytes()
+        .context("reading manager health response")?;
     if health_response_allows_reload(status, &body) {
         return Ok(());
     }

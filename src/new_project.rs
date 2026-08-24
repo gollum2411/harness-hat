@@ -141,8 +141,18 @@ pub fn append_project_block(
     }
 
     // Ensure `workspaces` exists and is an array-of-tables; if absent, seed
-    // it. Then push the new table.
+    // it. A valid empty TOML value array is also normalized so configs that
+    // deserialize as `workspaces = []` can receive their first workspace.
     if doc.get("workspaces").is_none() {
+        doc.insert(
+            "workspaces",
+            toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new()),
+        );
+    } else if doc
+        .get("workspaces")
+        .and_then(|item| item.as_array())
+        .is_some_and(|array| array.is_empty())
+    {
         doc.insert(
             "workspaces",
             toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new()),
@@ -383,6 +393,26 @@ global_rules_file = {}
             proj.canonical_path,
             canon.canonicalize().expect("canonical workspace")
         );
+    }
+
+    #[test]
+    fn config_append_block_accepts_empty_workspaces_array() {
+        let root = unique_temp_dir("append-empty-workspaces");
+        let config_path = root.join("harness-hat.toml");
+        let canon = root.join("canon");
+        fs::create_dir_all(&canon).expect("create canon");
+        fs::write(&config_path, "workspaces = []\n").expect("write empty workspaces config");
+
+        append_project_block(&config_path, "proj", &canon, None)
+            .expect("append to empty workspaces array");
+
+        let raw = fs::read_to_string(&config_path).expect("read config");
+        let value: toml::Value = toml::from_str(&raw).expect("parse appended config");
+        let workspaces = value["workspaces"]
+            .as_array()
+            .expect("workspaces array");
+        assert_eq!(workspaces.len(), 1);
+        assert_eq!(workspaces[0]["name"].as_str(), Some("proj"));
     }
 
     #[test]

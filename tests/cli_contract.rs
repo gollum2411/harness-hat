@@ -4,6 +4,7 @@ fn hat(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_hat"))
         .args(args)
         .env("NO_COLOR", "1")
+        .env_remove(harness_hat::cli::HOSTDO_CHILD_ENV)
         .output()
         .expect("run hat")
 }
